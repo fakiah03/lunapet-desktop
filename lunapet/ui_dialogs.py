@@ -1,0 +1,1094 @@
+"""Cozy pastel-purple popup cards & dialogs for LunaPet.
+
+Includes:
+- CareCardDialog: minimalist status card with hunger, happiness, energy & quick care buttons
+- InternshipDialog: Internship Survival Mode (countdowns, work timer, Pomodoro, mood tracker, streak & badges)
+- WardrobeDialog: unlockable pixel-art accessories
+- SettingsDialog: adorable lavender settings popup with pixel-art icons & smooth fade-in
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QDate, QEasingCurve, QPropertyAnimation, Qt
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDateEdit,
+    QDialog,
+    QDoubleSpinBox,
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from lunapet import __version__
+from lunapet.constants import (
+    ACCESSORIES,
+    ACHIEVEMENTS,
+    COLORS,
+    DEFAULT_OWNER_NAME,
+    FROM_FAKI_NOTES,
+    MOOD_OPTIONS,
+    STATE_HAPPY,
+    STATE_IDLE,
+)
+from lunapet.sprites import render_frame, render_pixel_icon
+
+if TYPE_CHECKING:
+    from lunapet.pet_window import LunaPetWindow
+
+
+PASTEL_CARD_QSS = f"""
+QDialog {{
+    background: transparent;
+}}
+#CardContainer {{
+    background-color: {COLORS['cloud']};
+    border: 2px solid {COLORS['titlebar']};
+    border-radius: 18px;
+}}
+#TitleBar {{
+    background-color: {COLORS['titlebar']};
+    border-top-left-radius: 15px;
+    border-top-right-radius: 15px;
+}}
+QLabel#TitleLabel {{
+    color: #FFFFFF;
+    font-size: 11pt;
+    font-weight: 700;
+}}
+QPushButton#CloseButton {{
+    background-color: transparent;
+    border: none;
+    color: #FFFFFF;
+    font-size: 11pt;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 8px;
+}}
+QPushButton#CloseButton:hover {{
+    background-color: rgba(255, 255, 255, 45);
+    color: #FFFFFF;
+}}
+QFrame#SoftTile {{
+    background-color: {COLORS['mist']};
+    border: 1.5px solid {COLORS['lavender']};
+    border-radius: 14px;
+}}
+QFrame#WhiteTile {{
+    background-color: #FFFFFF;
+    border: 1.5px solid {COLORS['lavender']};
+    border-radius: 14px;
+}}
+QLabel {{
+    color: {COLORS['text_primary']};
+    font-family: "Segoe UI";
+    background: transparent;
+}}
+QLabel#MutedLabel {{
+    color: {COLORS['text_muted']};
+    font-size: 8.5pt;
+}}
+QLabel#BigNumber {{
+    color: {COLORS['violet_dark']};
+    font-size: 15pt;
+    font-weight: 800;
+}}
+QLabel#TimerDisplay {{
+    color: {COLORS['text_primary']};
+    font-family: "Consolas", "Segoe UI";
+    font-size: 16pt;
+    font-weight: 700;
+}}
+QLabel#BadgeLabel {{
+    background-color: {COLORS['mist']};
+    color: {COLORS['violet_dark']};
+    border: 1px solid {COLORS['lavender']};
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 8.5pt;
+    font-weight: 600;
+}}
+QPushButton {{
+    background-color: {COLORS['mist']};
+    color: {COLORS['text_primary']};
+    border: 1.5px solid {COLORS['lavender']};
+    border-radius: 12px;
+    padding: 6px 12px;
+    font-family: "Segoe UI";
+    font-size: 9pt;
+    font-weight: 600;
+}}
+QPushButton:hover {{
+    background-color: {COLORS['lilac']};
+    border-color: {COLORS['violet']};
+}}
+QPushButton:pressed {{
+    background-color: {COLORS['lavender']};
+}}
+QPushButton:disabled {{
+    background-color: {COLORS['mist']};
+    color: {COLORS['text_muted']};
+    border-color: {COLORS['mist']};
+}}
+QPushButton#PrimaryButton {{
+    background-color: {COLORS['violet']};
+    color: {COLORS['cloud']};
+    border: none;
+}}
+QPushButton#PrimaryButton:hover {{
+    background-color: {COLORS['violet_dark']};
+}}
+QProgressBar {{
+    background-color: {COLORS['mist']};
+    border: 1px solid {COLORS['lavender']};
+    border-radius: 7px;
+    height: 12px;
+    text-align: center;
+    font-size: 8pt;
+    color: {COLORS['text_primary']};
+}}
+QProgressBar::chunk {{
+    background-color: {COLORS['violet']};
+    border-radius: 6px;
+}}
+QLineEdit, QSpinBox, QDoubleSpinBox, QDateEdit {{
+    background-color: {COLORS['mist']};
+    color: {COLORS['text_primary']};
+    border: 1.5px solid {COLORS['lavender']};
+    border-radius: 10px;
+    padding: 4px 8px;
+    font-family: "Segoe UI";
+    font-size: 9pt;
+}}
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus {{
+    border-color: {COLORS['violet']};
+    background-color: #FFFFFF;
+}}
+QCheckBox {{
+    color: {COLORS['text_primary']};
+    font-family: "Segoe UI";
+    font-size: 9pt;
+    spacing: 8px;
+}}
+QCheckBox::indicator {{
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    border: 1.5px solid {COLORS['violet']};
+    background-color: {COLORS['mist']};
+}}
+QCheckBox::indicator:checked {{
+    background-color: {COLORS['violet']};
+    border-color: {COLORS['violet_dark']};
+}}
+QTabWidget::pane {{
+    border: none;
+    background: transparent;
+}}
+QTabBar::tab {{
+    background-color: {COLORS['mist']};
+    color: {COLORS['text_muted']};
+    border: 1.5px solid {COLORS['lavender']};
+    border-radius: 10px;
+    padding: 5px 14px;
+    margin-right: 6px;
+    font-family: "Segoe UI";
+    font-size: 9pt;
+    font-weight: 600;
+}}
+QTabBar::tab:selected {{
+    background-color: {COLORS['violet']};
+    color: {COLORS['cloud']};
+    border-color: {COLORS['violet']};
+}}
+"""
+
+
+def _pixel_section_header(icon_name: str, text: str) -> QHBoxLayout:
+    row = QHBoxLayout()
+    row.setSpacing(6)
+    icon_lbl = QLabel()
+    icon_lbl.setPixmap(render_pixel_icon(icon_name, scale=2))
+    icon_lbl.setFixedSize(24, 24)
+    text_lbl = QLabel(text)
+    text_lbl.setStyleSheet("font-weight: 700; font-size: 9.5pt;")
+    row.addWidget(icon_lbl)
+    row.addWidget(text_lbl)
+    row.addStretch()
+    return row
+
+
+class CozyBaseDialog(QDialog):
+    """Frameless rounded pastel popup card with soft lavender shadow & smooth fade-in."""
+
+    def __init__(self, title: str, icon_name: str = "sparkle", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Dialog
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setStyleSheet(PASTEL_CARD_QSS)
+        self._drag_pos = None
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 12, 12, 12)
+
+        self.card = QFrame(self)
+        self.card.setObjectName("CardContainer")
+        shadow = QGraphicsDropShadowEffect(self.card)
+        shadow.setBlurRadius(22)
+        shadow.setOffset(0, 6)
+        shadow.setColor(QColor(149, 117, 205, 85))
+        self.card.setGraphicsEffect(shadow)
+        outer.addWidget(self.card)
+
+        card_outer = QVBoxLayout(self.card)
+        card_outer.setContentsMargins(0, 0, 0, 0)
+        card_outer.setSpacing(0)
+
+        # Retro cozy purple title bar matching "Luna for Fakiah"
+        title_bar = QFrame(self.card)
+        title_bar.setObjectName("TitleBar")
+        header = QHBoxLayout(title_bar)
+        header.setContentsMargins(12, 8, 10, 8)
+        header.setSpacing(8)
+        icon_lbl = QLabel()
+        icon_lbl.setPixmap(render_pixel_icon(icon_name, scale=2))
+        icon_lbl.setFixedSize(22, 22)
+        header.addWidget(icon_lbl)
+
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("TitleLabel")
+        header.addWidget(self.title_label)
+        header.addStretch()
+
+        close_btn = QPushButton("✕")
+        close_btn.setObjectName("CloseButton")
+        close_btn.setFixedSize(26, 26)
+        close_btn.clicked.connect(self.close)
+        header.addWidget(close_btn)
+        card_outer.addWidget(title_bar)
+
+        body = QWidget(self.card)
+        self.card_layout = QVBoxLayout(body)
+        self.card_layout.setContentsMargins(16, 14, 16, 16)
+        self.card_layout.setSpacing(10)
+        card_outer.addWidget(body)
+
+        self._fade_anim = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade_anim.setDuration(220)
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._fade_anim.stop()
+        self.setWindowOpacity(0.0)
+        self._fade_anim.setStartValue(0.0)
+        self._fade_anim.setEndValue(1.0)
+        self._fade_anim.start()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag_pos is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+            event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag_pos = None
+
+
+class CareCardDialog(CozyBaseDialog):
+    """Minimalist companion card ('Luna's Status ♡') showing stats and quick care actions."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__(f"{pet_window.pet.name}'s Status ♡", icon_name="cat_mini", parent=pet_window)
+        self.pet_window = pet_window
+        self.setFixedWidth(320)
+
+        top_row = QHBoxLayout()
+        self.avatar_label = QLabel()
+        self.avatar_label.setFixedSize(72, 72)
+        self.avatar_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.avatar_label.setStyleSheet(
+            f"background-color: {COLORS['mist']}; border-radius: 16px; border: 1.5px solid {COLORS['lavender']};"
+        )
+        top_row.addWidget(self.avatar_label)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(4)
+        self.name_label = QLabel()
+        self.name_label.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        self.mood_badge = QLabel()
+        self.mood_badge.setObjectName("BadgeLabel")
+        self.interactions_label = QLabel()
+        self.interactions_label.setObjectName("MutedLabel")
+
+        info_col.addWidget(self.name_label)
+        info_col.addWidget(self.mood_badge, alignment=Qt.AlignmentFlag.AlignLeft)
+        info_col.addWidget(self.interactions_label)
+        top_row.addLayout(info_col)
+        top_row.addStretch()
+        self.card_layout.addLayout(top_row)
+
+        self.hunger_bar, self.hunger_pct = self._add_stat_bar("cat_mini", "Hunger", "#B388EB")
+        self.happiness_bar, self.happiness_pct = self._add_stat_bar("heart_purple", "Happiness", "#C084FC")
+        self.energy_bar, self.energy_pct = self._add_stat_bar("bolt", "Energy", "#9575CD")
+
+        btn_grid = QGridLayout()
+        btn_grid.setSpacing(8)
+
+        feed_btn = QPushButton("🐟 Feed")
+        feed_btn.clicked.connect(self._do_feed)
+        pet_btn = QPushButton("💜 Pet")
+        pet_btn.clicked.connect(self._do_pet)
+        play_btn = QPushButton("🧶 Play")
+        play_btn.clicked.connect(self._do_play)
+        self.sleep_btn = QPushButton("🌙 Sleep")
+        self.sleep_btn.clicked.connect(self._do_sleep)
+
+        btn_grid.addWidget(feed_btn, 0, 0)
+        btn_grid.addWidget(pet_btn, 0, 1)
+        btn_grid.addWidget(play_btn, 1, 0)
+        btn_grid.addWidget(self.sleep_btn, 1, 1)
+        self.card_layout.addLayout(btn_grid)
+
+        survival_btn = QPushButton("🎓 Open Internship Survival Mode")
+        survival_btn.setObjectName("PrimaryButton")
+        survival_btn.clicked.connect(self.pet_window.open_internship_mode)
+        self.card_layout.addWidget(survival_btn)
+
+        self.refresh()
+
+    def _add_stat_bar(self, icon_name: str, label_text: str, chunk_color: str) -> tuple[QProgressBar, QLabel]:
+        outer = QHBoxLayout()
+        outer.setSpacing(8)
+        ic = QLabel()
+        ic.setPixmap(render_pixel_icon(icon_name, scale=2))
+        ic.setFixedSize(24, 24)
+        outer.addWidget(ic)
+
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        head = QHBoxLayout()
+        lbl = QLabel(label_text)
+        lbl.setStyleSheet("font-size: 9pt; font-weight: 700;")
+        pct = QLabel("0%")
+        pct.setStyleSheet(f"font-size: 8.5pt; font-weight: 600; color: {COLORS['text_muted']};")
+        head.addWidget(lbl)
+        head.addStretch()
+        head.addWidget(pct)
+        col.addLayout(head)
+
+        bar = QProgressBar()
+        bar.setRange(0, 100)
+        bar.setTextVisible(False)
+        bar.setFixedHeight(10)
+        bar.setStyleSheet(
+            f"QProgressBar::chunk {{ background-color: {chunk_color}; border-radius: 5px; }}"
+        )
+        col.addWidget(bar)
+        outer.addLayout(col)
+        self.card_layout.addLayout(outer)
+        return bar, pct
+
+    def _do_feed(self) -> None:
+        self.pet_window.feed_pet()
+        self.refresh()
+
+    def _do_pet(self) -> None:
+        self.pet_window.pet_cat()
+        self.refresh()
+
+    def _do_play(self) -> None:
+        self.pet_window.play_with_pet()
+        self.refresh()
+
+    def _do_sleep(self) -> None:
+        self.pet_window.toggle_sleep()
+        self.refresh()
+
+    def refresh(self) -> None:
+        pet = self.pet_window.pet
+        self.title_label.setText(f"{pet.name}'s Status ♡")
+        self.name_label.setText(pet.name)
+        self.mood_badge.setText(pet.mood_label())
+
+        next_info = pet.next_unlock_info()
+        if next_info:
+            acc, rem = next_info
+            self.interactions_label.setText(
+                f"Cuddles: {pet.total_interactions} • {rem} more for {acc['icon']}"
+            )
+        else:
+            self.interactions_label.setText(
+                f"Cuddles: {pet.total_interactions} • All gifts unlocked! ✨"
+            )
+
+        self.hunger_bar.setValue(pet.hunger)
+        self.hunger_pct.setText(f"{pet.hunger}%")
+        self.happiness_bar.setValue(pet.happiness)
+        self.happiness_pct.setText(f"{pet.happiness}%")
+        self.energy_bar.setValue(pet.energy)
+        self.energy_pct.setText(f"{pet.energy}%")
+
+        self.sleep_btn.setText("☀️ Wake Up" if pet.state == "sleeping" else "🌙 Sleep")
+        pm = render_frame(pet.state, 0, accessory=pet.equipped_accessory, scale=2)
+        self.avatar_label.setPixmap(pm)
+
+
+class InternshipDialog(CozyBaseDialog):
+    """Internship Survival Mode hub: countdowns, work timer, Pomodoro, mood tracker & badges."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__("Internship Survival Mode", icon_name="trophy", parent=pet_window)
+        self.pet_window = pet_window
+        self.setFixedWidth(400)
+
+        self.tabs = QTabWidget()
+        self.card_layout.addWidget(self.tabs)
+
+        # --- Tab 1: Countdowns & Timers ---
+        timers_tab = QWidget()
+        t_layout = QVBoxLayout(timers_tab)
+        t_layout.setContentsMargins(0, 8, 0, 0)
+        t_layout.setSpacing(10)
+
+        # 3-pill countdown row
+        pills_row = QHBoxLayout()
+        pills_row.setSpacing(8)
+        self.intern_days_lbl = self._make_countdown_pill(pills_row, "calendar", "Intern End")
+        self.payday_days_lbl = self._make_countdown_pill(pills_row, "coin", "Payday")
+        self.streak_lbl = self._make_countdown_pill(pills_row, "trophy", "Streak")
+        t_layout.addLayout(pills_row)
+
+        # Work Timer card
+        work_card = QFrame()
+        work_card.setObjectName("WhiteTile")
+        w_lay = QVBoxLayout(work_card)
+        w_lay.setContentsMargins(12, 10, 12, 10)
+        w_lay.setSpacing(6)
+        w_header = _pixel_section_header("clock", "Work Timer")
+        self.overtime_badge = QLabel("Normal")
+        self.overtime_badge.setObjectName("BadgeLabel")
+        w_header.addWidget(self.overtime_badge)
+        w_lay.addLayout(w_header)
+
+        self.work_time_lbl = QLabel("00:00:00")
+        self.work_time_lbl.setObjectName("TimerDisplay")
+        self.work_time_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        w_lay.addWidget(self.work_time_lbl)
+
+        w_btns = QHBoxLayout()
+        self.work_start_btn = QPushButton("▶ Start")
+        self.work_start_btn.setObjectName("PrimaryButton")
+        self.work_start_btn.clicked.connect(self.pet_window.start_work_timer)
+
+        self.work_pause_btn = QPushButton("⏸ Pause")
+        self.work_pause_btn.clicked.connect(self.pet_window.pause_work_timer)
+
+        self.work_finish_btn = QPushButton("✅ Finish")
+        self.work_finish_btn.clicked.connect(self.pet_window.finish_work_timer)
+
+        w_btns.addWidget(self.work_start_btn)
+        w_btns.addWidget(self.work_pause_btn)
+        w_btns.addWidget(self.work_finish_btn)
+        w_lay.addLayout(w_btns)
+        t_layout.addWidget(work_card)
+
+        # Pomodoro 25/5 card
+        pomo_card = QFrame()
+        pomo_card.setObjectName("WhiteTile")
+        p_lay = QVBoxLayout(pomo_card)
+        p_lay.setContentsMargins(12, 10, 12, 10)
+        p_lay.setSpacing(6)
+        p_header = _pixel_section_header("sparkle", "Pomodoro Mode (25m / 5m)")
+        self.pomo_mode_badge = QLabel("Focus 🍅")
+        self.pomo_mode_badge.setObjectName("BadgeLabel")
+        p_header.addWidget(self.pomo_mode_badge)
+        p_lay.addLayout(p_header)
+
+        self.pomo_time_lbl = QLabel("25:00")
+        self.pomo_time_lbl.setObjectName("TimerDisplay")
+        self.pomo_time_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        p_lay.addWidget(self.pomo_time_lbl)
+
+        p_btns = QHBoxLayout()
+        self.pomo_start_btn = QPushButton("▶ Start")
+        self.pomo_start_btn.setObjectName("PrimaryButton")
+        self.pomo_start_btn.clicked.connect(self.pet_window.start_pomodoro)
+
+        self.pomo_pause_btn = QPushButton("⏸ Pause")
+        self.pomo_pause_btn.clicked.connect(self.pet_window.pause_pomodoro)
+
+        self.pomo_reset_btn = QPushButton("↺ Reset")
+        self.pomo_reset_btn.clicked.connect(self.pet_window.reset_pomodoro)
+
+        p_btns.addWidget(self.pomo_start_btn)
+        p_btns.addWidget(self.pomo_pause_btn)
+        p_btns.addWidget(self.pomo_reset_btn)
+        p_lay.addLayout(p_btns)
+        t_layout.addWidget(pomo_card)
+
+        self.tabs.addTab(timers_tab, "⏱️ Survival & Timers")
+
+        # --- Tab 2: Daily Mood & Mini Achievements ---
+        mood_tab = QWidget()
+        m_layout = QVBoxLayout(mood_tab)
+        m_layout.setContentsMargins(0, 8, 0, 0)
+        m_layout.setSpacing(10)
+
+        # Daily Mood Tracker
+        mood_card = QFrame()
+        mood_card.setObjectName("WhiteTile")
+        mc_lay = QVBoxLayout(mood_card)
+        mc_lay.setContentsMargins(12, 10, 12, 10)
+        mc_lay.setSpacing(6)
+        mc_lay.addLayout(_pixel_section_header("heart_purple", "Daily Mood Tracker"))
+
+        self.mood_status_lbl = QLabel("How are you surviving today?")
+        self.mood_status_lbl.setObjectName("MutedLabel")
+        mc_lay.addWidget(self.mood_status_lbl)
+
+        mood_grid = QGridLayout()
+        mood_grid.setSpacing(6)
+        self._mood_buttons: dict[str, QPushButton] = {}
+        for idx, m in enumerate(MOOD_OPTIONS):
+            btn = QPushButton(f"{m['icon']} {m['label']}")
+            btn.clicked.connect(lambda _checked=False, mid=m["id"]: self._select_mood(mid))
+            self._mood_buttons[m["id"]] = btn
+            r, c = divmod(idx, 2)
+            mood_grid.addWidget(btn, r, c)
+        mc_lay.addLayout(mood_grid)
+        m_layout.addWidget(mood_card)
+
+        # Mini Achievements
+        ach_card = QFrame()
+        ach_card.setObjectName("WhiteTile")
+        ac_lay = QVBoxLayout(ach_card)
+        ac_lay.setContentsMargins(12, 10, 12, 10)
+        ac_lay.setSpacing(6)
+        ac_lay.addLayout(_pixel_section_header("trophy", "Mini Achievements"))
+
+        self.ach_grid = QGridLayout()
+        self.ach_grid.setSpacing(6)
+        ac_lay.addLayout(self.ach_grid)
+        m_layout.addWidget(ach_card)
+
+        self.tabs.addTab(mood_tab, "💜 Mood & Badges")
+        self.refresh()
+
+    def _make_countdown_pill(self, parent_row: QHBoxLayout, icon_name: str, caption: str) -> QLabel:
+        tile = QFrame()
+        tile.setObjectName("SoftTile")
+        v = QVBoxLayout(tile)
+        v.setContentsMargins(8, 8, 8, 8)
+        v.setSpacing(2)
+
+        top = QHBoxLayout()
+        top.setSpacing(4)
+        ic = QLabel()
+        ic.setPixmap(render_pixel_icon(icon_name, scale=2))
+        ic.setFixedSize(22, 22)
+        cap = QLabel(caption)
+        cap.setObjectName("MutedLabel")
+        top.addWidget(ic)
+        top.addWidget(cap)
+        top.addStretch()
+        v.addLayout(top)
+
+        val = QLabel("--")
+        val.setObjectName("BigNumber")
+        val.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addWidget(val)
+        parent_row.addWidget(tile)
+        return val
+
+    def _select_mood(self, mood_id: str) -> None:
+        self.pet_window.log_daily_mood(mood_id)
+        self.refresh()
+
+    def refresh(self) -> None:
+        intern = self.pet_window.pet.internship
+
+        days_left = intern.days_until_internship_end()
+        if days_left > 0:
+            self.intern_days_lbl.setText(f"{days_left}d")
+        elif days_left == 0:
+            self.intern_days_lbl.setText("FREE! 🎉")
+        else:
+            self.intern_days_lbl.setText("Done! ✨")
+
+        pay_days = intern.days_until_payday()
+        self.payday_days_lbl.setText("TODAY! 💸" if pay_days == 0 else f"{pay_days}d")
+
+        streak = int(intern.data.get("survival_streak", 0))
+        self.streak_lbl.setText(f"{streak}d 🔥")
+
+        # Work timer
+        self.work_time_lbl.setText(intern.format_duration(intern.work_elapsed_seconds))
+        self.work_start_btn.setEnabled(not intern.work_running)
+        self.work_pause_btn.setEnabled(intern.work_running)
+        self.work_finish_btn.setEnabled(intern.work_elapsed_seconds > 0 or intern.work_running)
+
+        if intern.is_overtime():
+            self.overtime_badge.setText("Overtime! 😭")
+            self.overtime_badge.setStyleSheet(
+                f"background-color: {COLORS['blush']}; color: {COLORS['text_primary']}; "
+                "border-radius: 10px; padding: 3px 10px; font-size: 8.5pt; font-weight: 700;"
+            )
+        else:
+            limit = intern.data.get("work_hours_limit", 8.0)
+            self.overtime_badge.setText(f"Goal: {limit:g}h")
+            self.overtime_badge.setStyleSheet("")
+
+        # Pomodoro
+        self.pomo_time_lbl.setText(intern.format_mmss(intern.pomo_remaining_seconds))
+        self.pomo_mode_badge.setText("Focus 🍅" if intern.pomo_mode == "focus" else "Break ☕")
+        self.pomo_start_btn.setEnabled(not intern.pomo_running)
+        self.pomo_pause_btn.setEnabled(intern.pomo_running)
+
+        # Mood buttons
+        today_mood = intern.get_today_mood()
+        if today_mood:
+            self.mood_status_lbl.setText(f"Today's mood: {today_mood['icon']} {today_mood['label']}")
+        else:
+            self.mood_status_lbl.setText("Pick your mood today — Luna will cheer you up 💜")
+
+        for mid, btn in self._mood_buttons.items():
+            is_selected = today_mood is not None and today_mood["id"] == mid
+            btn.setObjectName("PrimaryButton" if is_selected else "")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+        # Achievements grid
+        while self.ach_grid.count():
+            item = self.ach_grid.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        unlocked_ids = set(intern.data.get("unlocked_achievements", []))
+        for idx, ach in enumerate(ACHIEVEMENTS):
+            unlocked = ach["id"] in unlocked_ids
+            badge = QFrame()
+            bg = COLORS["mist"] if unlocked else COLORS["cloud"]
+            border = COLORS["violet"] if unlocked else COLORS["lavender"]
+            badge.setStyleSheet(
+                f"QFrame {{ background-color: {bg}; border: 1.5px solid {border}; border-radius: 12px; }}"
+            )
+            bv = QVBoxLayout(badge)
+            bv.setContentsMargins(8, 6, 8, 6)
+            bv.setSpacing(2)
+
+            title = QLabel(f"{ach['icon']} {ach['name']}" if unlocked else f"🔒 {ach['name']}")
+            title.setStyleSheet("font-size: 8.5pt; font-weight: 700; border: none;")
+            desc = QLabel(ach["description"])
+            desc.setWordWrap(True)
+            desc.setStyleSheet(f"font-size: 7.5pt; color: {COLORS['text_muted']}; border: none;")
+            bv.addWidget(title)
+            bv.addWidget(desc)
+
+            r, c = divmod(idx, 2)
+            self.ach_grid.addWidget(badge, r, c)
+
+
+class WardrobeDialog(CozyBaseDialog):
+    """Cozy pastel wardrobe for equipping unlocked accessories."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__("Luna's Wardrobe", icon_name="sparkle", parent=pet_window)
+        self.pet_window = pet_window
+        self.setFixedWidth(360)
+
+        self.subtitle = QLabel()
+        self.subtitle.setObjectName("MutedLabel")
+        self.subtitle.setWordWrap(True)
+        self.card_layout.addWidget(self.subtitle)
+
+        self.grid_widget = QWidget()
+        self.grid_layout = QGridLayout(self.grid_widget)
+        self.grid_layout.setSpacing(10)
+        self.grid_layout.setContentsMargins(0, 0, 0, 0)
+        self.card_layout.addWidget(self.grid_widget)
+
+        self._rebuild_items()
+
+    def _rebuild_items(self) -> None:
+        while self.grid_layout.count():
+            item = self.grid_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        pet = self.pet_window.pet
+        self.subtitle.setText(
+            f"Care for {pet.name} (feed, pet, play) to unlock cozy pixel accessories! "
+            f"Total interactions: {pet.total_interactions} 💜"
+        )
+
+        for idx, acc in enumerate(ACCESSORIES):
+            acc_id = acc["id"]
+            unlocked = acc_id in pet.unlocked_accessories
+            equipped = pet.equipped_accessory == acc_id
+
+            tile = QFrame()
+            border_color = COLORS["violet"] if equipped else COLORS["lavender"]
+            bg_color = COLORS["mist"] if equipped else "#FFFFFF"
+            tile.setStyleSheet(
+                f"QFrame {{ background-color: {bg_color}; border: 2px solid {border_color}; border-radius: 14px; }}"
+            )
+            vbox = QVBoxLayout(tile)
+            vbox.setContentsMargins(8, 8, 8, 8)
+            vbox.setSpacing(4)
+
+            preview = QLabel()
+            preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            preview_state = STATE_HAPPY if equipped else STATE_IDLE
+            pm = render_frame(preview_state, 0, accessory=acc_id, scale=2)
+            preview.setPixmap(pm)
+            vbox.addWidget(preview)
+
+            name_lbl = QLabel(f"{acc['icon']} {acc['name']}")
+            name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            name_lbl.setStyleSheet("font-size: 8.5pt; font-weight: 700; border: none;")
+            vbox.addWidget(name_lbl)
+
+            btn = QPushButton()
+            if equipped:
+                btn.setText("Wearing 💜")
+                btn.setEnabled(False)
+            elif unlocked:
+                btn.setText("Wear")
+                btn.setObjectName("PrimaryButton")
+                btn.clicked.connect(lambda _checked=False, aid=acc_id: self._equip(aid))
+            else:
+                remaining = max(0, acc["unlock_at"] - pet.total_interactions)
+                btn.setText(f"🔒 {remaining} more")
+                btn.setEnabled(False)
+            vbox.addWidget(btn)
+
+            row, col = divmod(idx, 2)
+            self.grid_layout.addWidget(tile, row, col)
+
+    def _equip(self, accessory_id: str) -> None:
+        if self.pet_window.equip_accessory(accessory_id):
+            self._rebuild_items()
+
+
+class SettingsDialog(CozyBaseDialog):
+    """Adorable pastel lavender settings popup with pixel-art icons & configurable reminders."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__("LunaPet Settings", icon_name="gear", parent=pet_window)
+        self.pet_window = pet_window
+        self.setFixedWidth(390)
+
+        pet = pet_window.pet
+        s = pet.settings
+        intern = pet.internship.data
+
+        tabs = QTabWidget()
+        self.card_layout.addWidget(tabs)
+
+        # --- Tab 1: Companion & Reminders ---
+        gen_tab = QWidget()
+        g_lay = QVBoxLayout(gen_tab)
+        g_lay.setContentsMargins(0, 8, 0, 0)
+        g_lay.setSpacing(8)
+
+        name_row = QHBoxLayout()
+        name_row.addWidget(QLabel("🐾 Pet Name:"))
+        self.name_input = QLineEdit(pet.name)
+        self.name_input.setMaxLength(24)
+        self.name_input.setPlaceholderText("Luna")
+        name_row.addWidget(self.name_input)
+        g_lay.addLayout(name_row)
+
+        g_lay.addLayout(_pixel_section_header("water", "Optional Cozy Reminders"))
+
+        break_row = QHBoxLayout()
+        self.break_cb = QCheckBox("Break reminder every")
+        self.break_cb.setChecked(bool(s.get("break_reminder_enabled", True)))
+        self.break_spin = QSpinBox()
+        self.break_spin.setRange(1, 240)
+        self.break_spin.setSuffix(" min")
+        self.break_spin.setValue(int(s.get("break_interval_minutes", 45)))
+        break_row.addWidget(self.break_cb)
+        break_row.addWidget(self.break_spin)
+        g_lay.addLayout(break_row)
+
+        hydro_row = QHBoxLayout()
+        self.hydro_cb = QCheckBox("Hydration reminder every")
+        self.hydro_cb.setChecked(bool(s.get("hydration_reminder_enabled", True)))
+        self.hydro_spin = QSpinBox()
+        self.hydro_spin.setRange(1, 240)
+        self.hydro_spin.setSuffix(" min")
+        self.hydro_spin.setValue(int(s.get("hydration_interval_minutes", 30)))
+        hydro_row.addWidget(self.hydro_cb)
+        hydro_row.addWidget(self.hydro_spin)
+        g_lay.addLayout(hydro_row)
+
+        g_lay.addLayout(_pixel_section_header("sparkle", "Desktop Companion"))
+
+        self.on_top_cb = QCheckBox("Keep pet always on top of windows")
+        self.on_top_cb.setChecked(bool(s.get("always_on_top", True)))
+        g_lay.addWidget(self.on_top_cb)
+
+        self.walk_cb = QCheckBox("Let pet wander around the screen")
+        self.walk_cb.setChecked(bool(s.get("random_walk_enabled", True)))
+        g_lay.addWidget(self.walk_cb)
+
+        self.speech_cb = QCheckBox("Random motivational speech bubbles")
+        self.speech_cb.setChecked(bool(s.get("random_speech_enabled", True)))
+        g_lay.addWidget(self.speech_cb)
+
+        self.startup_cb = QCheckBox("Launch LunaPet on Windows startup")
+        self.startup_cb.setChecked(bool(s.get("launch_on_startup", False)))
+        g_lay.addWidget(self.startup_cb)
+
+        tabs.addTab(gen_tab, "💜 Companion")
+
+        # --- Tab 2: Internship Survival Config ---
+        int_tab = QWidget()
+        i_lay = QVBoxLayout(int_tab)
+        i_lay.setContentsMargins(0, 8, 0, 0)
+        i_lay.setSpacing(10)
+
+        i_lay.addLayout(_pixel_section_header("calendar", "Internship Dates & Payday"))
+
+        end_row = QHBoxLayout()
+        end_row.addWidget(QLabel("🎓 Internship End Date:"))
+        self.end_date_edit = QDateEdit()
+        self.end_date_edit.setCalendarPopup(True)
+        self.end_date_edit.setDisplayFormat("yyyy-MM-dd")
+        try:
+            parsed_end = date.fromisoformat(intern.get("end_date", ""))
+        except ValueError:
+            parsed_end = date.today()
+        self.end_date_edit.setDate(QDate(parsed_end.year, parsed_end.month, parsed_end.day))
+        end_row.addWidget(self.end_date_edit)
+        i_lay.addLayout(end_row)
+
+        pay_row = QHBoxLayout()
+        pay_row.addWidget(QLabel("💸 Allowance Payday (Day):"))
+        self.payday_spin = QSpinBox()
+        self.payday_spin.setRange(1, 31)
+        self.payday_spin.setValue(int(intern.get("payday_day", 28)))
+        pay_row.addWidget(self.payday_spin)
+        i_lay.addLayout(pay_row)
+
+        i_lay.addLayout(_pixel_section_header("clock", "Work Hours & Overtime"))
+
+        hrs_row = QHBoxLayout()
+        hrs_row.addWidget(QLabel("⏰ Daily Work Hours:"))
+        self.work_hours_spin = QDoubleSpinBox()
+        self.work_hours_spin.setRange(0.5, 24.0)
+        self.work_hours_spin.setSingleStep(0.5)
+        self.work_hours_spin.setSuffix(" hrs")
+        self.work_hours_spin.setValue(float(intern.get("work_hours_limit", 8.0)))
+        hrs_row.addWidget(self.work_hours_spin)
+        i_lay.addLayout(hrs_row)
+
+        self.overtime_cb = QCheckBox("Funny overtime alerts when past work hours")
+        self.overtime_cb.setChecked(bool(intern.get("overtime_alerts_enabled", True)))
+        i_lay.addWidget(self.overtime_cb)
+        i_lay.addStretch()
+
+        tabs.addTab(int_tab, "🎓 Internship")
+
+        # Save / Cancel buttons
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+        save_btn = QPushButton("Save 💜")
+        save_btn.setObjectName("PrimaryButton")
+        save_btn.clicked.connect(self._save)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(save_btn)
+        self.card_layout.addLayout(btn_row)
+
+    def _save(self) -> None:
+        qd = self.end_date_edit.date()
+        end_iso = f"{qd.year():04d}-{qd.month():02d}-{qd.day():02d}"
+        self.pet_window.apply_settings(
+            name=self.name_input.text(),
+            always_on_top=self.on_top_cb.isChecked(),
+            break_enabled=self.break_cb.isChecked(),
+            break_minutes=self.break_spin.value(),
+            hydration_enabled=self.hydro_cb.isChecked(),
+            hydration_minutes=self.hydro_spin.value(),
+            random_walk_enabled=self.walk_cb.isChecked(),
+            random_speech_enabled=self.speech_cb.isChecked(),
+            launch_on_startup=self.startup_cb.isChecked(),
+            internship_end_date=end_iso,
+            payday_day=self.payday_spin.value(),
+            work_hours_limit=self.work_hours_spin.value(),
+            overtime_alerts_enabled=self.overtime_cb.isChecked(),
+        )
+        self.accept()
+
+
+class WelcomeDialog(CozyBaseDialog):
+    """Adorable 'Hi, Fakiah! ♡' welcome card shown on first launch."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__(f"{pet_window.pet.name} ♡", icon_name="cat_mini", parent=pet_window)
+        self.pet_window = pet_window
+        self.setFixedWidth(340)
+
+        cat_lbl = QLabel()
+        cat_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cat_lbl.setPixmap(render_frame(STATE_HAPPY, 0, accessory=pet_window.pet.equipped_accessory, scale=3))
+        self.card_layout.addWidget(cat_lbl)
+
+        hi_lbl = QLabel(f"Hi, {DEFAULT_OWNER_NAME}! ♡")
+        hi_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hi_lbl.setStyleSheet(f"font-size: 16pt; font-weight: 800; color: {COLORS['text_primary']};")
+        self.card_layout.addWidget(hi_lbl)
+
+        body = QLabel(
+            f"I'm {pet_window.pet.name}, your little desktop buddy!\n"
+            "I'm here to keep you company, remind you to rest, "
+            "and cheer you up while you work or study. ♡"
+        )
+        body.setWordWrap(True)
+        body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        body.setStyleSheet("font-size: 9.5pt; line-height: 1.4;")
+        self.card_layout.addWidget(body)
+
+        friends_btn = QPushButton("🐾  Let's be friends! ♡  🐾")
+        friends_btn.setObjectName("PrimaryButton")
+        friends_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {COLORS['lavender']}; color: {COLORS['text_primary']}; "
+            "border-radius: 16px; padding: 9px 16px; font-weight: 700; font-size: 10pt; }}"
+            f"QPushButton:hover {{ background-color: {COLORS['violet']}; color: #FFFFFF; }}"
+        )
+        friends_btn.clicked.connect(self._accept_friendship)
+        self.card_layout.addWidget(friends_btn)
+
+        footer = QLabel(f"With love, {pet_window.pet.name} ♡")
+        footer.setObjectName("MutedLabel")
+        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(footer)
+
+    def _accept_friendship(self) -> None:
+        self.pet_window.pet.welcome_seen = True
+        self.pet_window.pet.save()
+        self.pet_window.pet_cat()
+        self.accept()
+
+
+class NotesDialog(CozyBaseDialog):
+    """'From Fakiah ♡' paginated comfort note viewer with pixel envelope."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__(f"From {DEFAULT_OWNER_NAME} ♡", icon_name="heart_purple", parent=pet_window)
+        self.pet_window = pet_window
+        self.notes = list(FROM_FAKI_NOTES)
+        self.index = 0
+        self.setFixedWidth(300)
+
+        env_lbl = QLabel()
+        env_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        env_lbl.setPixmap(render_pixel_icon("envelope", scale=4))
+        self.card_layout.addWidget(env_lbl)
+
+        self.note_label = QLabel()
+        self.note_label.setWordWrap(True)
+        self.note_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.note_label.setMinimumHeight(88)
+        self.note_label.setStyleSheet("font-size: 9.5pt; font-weight: 600; padding: 4px 6px;")
+        self.card_layout.addWidget(self.note_label)
+
+        nav = QHBoxLayout()
+        self.prev_btn = QPushButton("‹")
+        self.prev_btn.setFixedWidth(36)
+        self.prev_btn.clicked.connect(self.prev_note)
+
+        self.page_label = QLabel()
+        self.page_label.setObjectName("MutedLabel")
+        self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.next_btn = QPushButton("›")
+        self.next_btn.setFixedWidth(36)
+        self.next_btn.clicked.connect(self.next_note)
+
+        nav.addWidget(self.prev_btn)
+        nav.addStretch()
+        nav.addWidget(self.page_label)
+        nav.addStretch()
+        nav.addWidget(self.next_btn)
+        self.card_layout.addLayout(nav)
+
+        self._render_note()
+
+    def _render_note(self) -> None:
+        self.note_label.setText(self.notes[self.index])
+        self.page_label.setText(f"{self.index + 1} / {len(self.notes)}")
+
+    def prev_note(self) -> None:
+        self.index = (self.index - 1) % len(self.notes)
+        self._render_note()
+
+    def next_note(self) -> None:
+        self.index = (self.index + 1) % len(self.notes)
+        self._render_note()
+
+
+class AboutDialog(CozyBaseDialog):
+    """'About ♡' card for Luna for Fakiah."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__("About ♡", icon_name="cat_mini", parent=pet_window)
+        self.setFixedWidth(310)
+
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        cat_lbl = QLabel()
+        cat_lbl.setPixmap(render_frame(STATE_IDLE, 0, accessory=pet_window.pet.equipped_accessory, scale=2))
+        cat_lbl.setFixedSize(68, 68)
+        cat_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        top.addWidget(cat_lbl)
+
+        info = QVBoxLayout()
+        info.setSpacing(3)
+        name_lbl = QLabel(f"{pet_window.pet.name} for {DEFAULT_OWNER_NAME}")
+        name_lbl.setStyleSheet("font-size: 11.5pt; font-weight: 800;")
+        ver_lbl = QLabel(f"v{__version__}")
+        ver_lbl.setObjectName("MutedLabel")
+        desc_lbl = QLabel(f"A desktop pet specially made for {DEFAULT_OWNER_NAME}. ♡")
+        desc_lbl.setWordWrap(True)
+        desc_lbl.setStyleSheet("font-size: 9pt;")
+        info.addWidget(name_lbl)
+        info.addWidget(ver_lbl)
+        info.addWidget(desc_lbl)
+        top.addLayout(info)
+        self.card_layout.addLayout(top)
+
+        pill = QLabel("My little productivity and mood buddy. ♡")
+        pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pill.setWordWrap(True)
+        pill.setStyleSheet(
+            f"background-color: {COLORS['mist']}; color: {COLORS['text_primary']}; "
+            f"border: 1.5px solid {COLORS['lavender']}; border-radius: 14px; "
+            "padding: 8px 12px; font-size: 9pt; font-weight: 600;"
+        )
+        self.card_layout.addWidget(pill)
