@@ -29,7 +29,7 @@ class InternshipManager:
         # Live Pomodoro timer (runtime only)
         self.pomo_running: bool = False
         self.pomo_mode: str = "focus"  # "focus" or "break"
-        self.pomo_remaining_seconds: int = POMODORO_FOCUS_MINUTES * 60
+        self.pomo_remaining_seconds = self.pomodoro_minutes("focus") * 60
 
     # --- Countdowns ---
 
@@ -135,6 +135,11 @@ class InternshipManager:
 
     # --- Pomodoro Mode (25 min focus / 5 min break) ---
 
+    def pomodoro_minutes(self, mode: str) -> int:
+        if mode == "break":
+            return int(self.data.get("short_break_minutes", POMODORO_BREAK_MINUTES))
+        return int(self.data.get("focus_minutes", POMODORO_FOCUS_MINUTES))
+
     def start_pomodoro(self) -> None:
         self.pomo_running = True
 
@@ -144,7 +149,7 @@ class InternshipManager:
     def reset_pomodoro(self, mode: str = "focus") -> None:
         self.pomo_running = False
         self.pomo_mode = mode if mode in ("focus", "break") else "focus"
-        minutes = POMODORO_FOCUS_MINUTES if self.pomo_mode == "focus" else POMODORO_BREAK_MINUTES
+        minutes = self.pomodoro_minutes(self.pomo_mode)
         self.pomo_remaining_seconds = minutes * 60
 
     def tick_pomodoro_second(self) -> tuple[str | None, list[dict[str, Any]]]:
@@ -163,12 +168,12 @@ class InternshipManager:
             if self.pomo_mode == "focus":
                 self.data["total_pomodoros"] = int(self.data.get("total_pomodoros", 0)) + 1
                 self.pomo_mode = "break"
-                self.pomo_remaining_seconds = POMODORO_BREAK_MINUTES * 60
+                self.pomo_remaining_seconds = self.pomodoro_minutes("break") * 60
                 unlocked = self.check_achievements()
                 return "focus_complete", unlocked
             else:
                 self.pomo_mode = "focus"
-                self.pomo_remaining_seconds = POMODORO_FOCUS_MINUTES * 60
+                self.pomo_remaining_seconds = self.pomodoro_minutes("focus") * 60
                 self.pomo_running = False
                 return "break_complete", []
 
@@ -210,6 +215,12 @@ class InternshipManager:
         newly_unlocked: list[dict[str, Any]] = []
 
         conditions = {
+            "first_friend": self.data.get("total_pets", 0) >= 1,
+            "focus_queen": self.data.get("total_pomodoros", 0) >= 5,
+            "coding_princess": self.data.get("total_pomodoros", 0) >= 10,
+            "hydration_hero": self.data.get("hydration_reminders", 0) >= 5,
+            "task_master": self.data.get("total_tasks_completed", 0) >= 5,
+            "internship_survivor": self.data.get("best_streak", 0) >= 3,
             "bug_slayer": int(self.data.get("total_pomodoros", 0)) >= 1,
             "deadline_survivor": int(self.data.get("total_work_sessions", 0)) >= 1,
             "database_warrior": (

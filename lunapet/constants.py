@@ -27,6 +27,15 @@ STATE_EATING = "eating"
 STATE_HAPPY = "happy"
 STATE_PLAYING = "playing"
 STATE_SAD = "sad"
+STATE_LOVE = "love"
+STATE_CELEBRATE = "celebrate"
+STATE_CODING = "coding"
+STATE_STRETCH = "stretch"
+STATE_GROOM = "groom"
+STATE_WAVE = "wave"
+STATE_POUNCE = "pounce"
+STATE_YAWN = "yawn"
+STATE_CURIOUS = "curious"
 
 ALL_STATES = (
     STATE_IDLE,
@@ -36,6 +45,15 @@ ALL_STATES = (
     STATE_HAPPY,
     STATE_PLAYING,
     STATE_SAD,
+    STATE_LOVE,
+    STATE_CELEBRATE,
+    STATE_CODING,
+    STATE_STRETCH,
+    STATE_GROOM,
+    STATE_WAVE,
+    STATE_POUNCE,
+    STATE_YAWN,
+    STATE_CURIOUS,
 )
 
 # Personalized owner name
@@ -203,10 +221,21 @@ ACCESSORIES = [
         "unlock_at": 22,
         "icon": "👑",
     },
+    {"id": "lavender_bow", "name": "Lavender Ribbon", "description": "A lavender bow clipped to Luna's ear.", "unlock_at": 27, "icon": "🎀"},
+    {"id": "flower_crown", "name": "Flower Crown", "description": "A little crown of lavender blossoms.", "unlock_at": 32, "icon": "🌸"},
+    {"id": "graduation_cap", "name": "Graduation Cap", "description": "A purple cap with a gold tassel.", "unlock_at": 38, "icon": "🎓"},
+    {"id": "headphones", "name": "Developer Headphones", "description": "Lavender headphones for quiet focus.", "unlock_at": 45, "icon": "🎧"},
+    {"id": "star_glasses", "name": "Star Glasses", "description": "Gold stars over Luna's sparkling eyes.", "unlock_at": 55, "icon": "⭐"},
 ]
 
 # Mini Achievements for Internship Survival Mode
 ACHIEVEMENTS = [
+    {"id": "first_friend", "name": "First Friend", "description": "Pet Luna for the first time.", "icon": "♡"},
+    {"id": "focus_queen", "name": "Focus Queen", "description": "Finish five focus sessions.", "icon": "★"},
+    {"id": "coding_princess", "name": "Coding Princess", "description": "Finish ten focus sessions.", "icon": "♛"},
+    {"id": "hydration_hero", "name": "Hydration Hero", "description": "Reach five hydration reminders.", "icon": "💧"},
+    {"id": "task_master", "name": "Task Master", "description": "Complete five tasks.", "icon": "★"},
+    {"id": "internship_survivor", "name": "Internship Survivor", "description": "Reach a three-day survival streak.", "icon": "★"},
     {
         "id": "bug_slayer",
         "name": "Bug Slayer",

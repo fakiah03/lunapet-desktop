@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 from typing import TYPE_CHECKING
+from time import monotonic
 
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QCursor, QMouseEvent
@@ -31,8 +32,17 @@ from lunapet.constants import (
     STATE_IDLE,
     STATE_PLAYING,
     STATE_SAD,
+    STATE_LOVE,
+    STATE_CELEBRATE,
+    STATE_CODING,
     STATE_SLEEPING,
     STATE_WALKING,
+    STATE_STRETCH,
+    STATE_GROOM,
+    STATE_WAVE,
+    STATE_POUNCE,
+    STATE_YAWN,
+    STATE_CURIOUS,
     WORK_FINISH_MESSAGES,
 )
 from lunapet.particles import spawn_heart_burst
@@ -43,6 +53,9 @@ from lunapet.startup import is_startup_enabled, set_startup_enabled
 from lunapet.ui_dialogs import (
     AboutDialog,
     CareCardDialog,
+    FocusDialog,
+    TasksDialog,
+    MoodJournalDialog,
     InternshipDialog,
     NotesDialog,
     SettingsDialog,
@@ -60,11 +73,15 @@ class LunaPetWindow(QWidget):
     def __init__(self, pet_state: PetState | None = None) -> None:
         super().__init__()
         self.pet = pet_state or PetState()
-        self.sprites = SpriteManager(scale=SPRITE_SCALE)
+        self._last_click = 0.0
+        self._click_count = 0
+        self.sprites = SpriteManager(scale=self.pet.settings.get("sprite_scale", SPRITE_SCALE))
         self.bubble = SpeechBubble()
         self.tray: LunaPetTray | None = None
 
         self._frame_index = 0
+        self._gesture: str | None = None
+        self._last_curious = -float("inf")
         self._dragging = False
         self._drag_offset = QPoint()
         self._drag_start_global = QPoint()
@@ -89,6 +106,7 @@ class LunaPetWindow(QWidget):
         self._setup_timers()
         self._restore_position()
         self._configure_reminders()
+        QApplication.instance().screenRemoved.connect(lambda _screen: QTimer.singleShot(0, self._keep_on_screen))
         self._update_sprite()
 
     @property
@@ -104,7 +122,7 @@ class LunaPetWindow(QWidget):
             self.tray.sync_state()
 
     def _setup_window(self) -> None:
-        size = SPRITE_LOGICAL_SIZE * SPRITE_SCALE
+        size = SPRITE_LOGICAL_SIZE * self.sprites.scale
         self.setFixedSize(size, size)
 
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
@@ -147,10 +165,10 @@ class LunaPetWindow(QWidget):
         self.wander_timer.timeout.connect(self._maybe_start_walk)
         self.wander_timer.start(9000)
 
-        # Random motivational speech bubble timer (every 55 seconds)
+        # Random motivational speech bubbles
         self.speech_timer = QTimer(self)
         self.speech_timer.timeout.connect(self._random_speech)
-        self.speech_timer.start(55_000)
+        self.speech_timer.start(self.pet.settings["speech_interval_minutes"] * 60000)
 
         # Periodic needs decay (every 3 minutes)
         self.needs_timer = QTimer(self)
@@ -189,13 +207,34 @@ class LunaPetWindow(QWidget):
             return screen.availableGeometry()
         return None
 
-    def clamp_to_screen(self, pos: QPoint) -> QPoint:
-        geo = self._screen_bounds()
+    def clamp_to_screen(self, pos: QPoint, screen_point: QPoint | None = None) -> QPoint:
+        target = pos + QPoint(self.width() // 2, self.height() // 2) if screen_point is None else screen_point
+        screen = QApplication.screenAt(target)
+        geo = screen.availableGeometry() if screen is not None else self._screen_bounds()
         if geo is None:
             return pos
         x = max(geo.left(), min(pos.x(), geo.right() - self.width()))
         y = max(geo.top(), min(pos.y(), geo.bottom() - self.height()))
         return QPoint(x, y)
+
+    def _keep_on_screen(self) -> None:
+        self.move(self.clamp_to_screen(self.pos()))
+        self.pet.position = [self.x(), self.y()]
+        self.pet.save()
+
+    def set_pet_size(self, scale: int) -> None:
+        self.sprites = SpriteManager(scale=scale)
+        self.pet.settings["sprite_scale"] = scale
+        size = SPRITE_LOGICAL_SIZE * scale
+        self.setFixedSize(size, size)
+        self.sprite_label.setFixedSize(size, size)
+        self._keep_on_screen()
+        self._update_sprite()
+
+    def set_speech_interval(self, minutes: int) -> None:
+        self.pet.settings["speech_interval_minutes"] = minutes
+        self.speech_timer.start(minutes * 60000)
+        self.pet.save()
 
     def _restore_position(self) -> None:
         geo = self._screen_bounds()
@@ -219,11 +258,24 @@ class LunaPetWindow(QWidget):
         if self._paused:
             return
         self._frame_index = (self._frame_index + 1) % 4
+        if self._frame_index == 0:
+            self._gesture = None
+        self._update_sprite()
+
+    def _play_gesture(self, state: str) -> None:
+        self._gesture = None if self._paused else state
+        self._frame_index = 0
+        self.anim_timer.start()
         self._update_sprite()
 
     def _update_sprite(self) -> None:
+        state = self.pet.state
+        if self.is_focusing and state in (STATE_IDLE, STATE_SAD):
+            state = STATE_CODING
+        if self._gesture is not None:
+            state = self._gesture
         pixmap = self.sprites.get_frame(
-            state=self.pet.state,
+            state=state,
             frame_index=self._frame_index,
             accessory=self.pet.equipped_accessory,
             facing_left=self.pet.facing_left,
@@ -234,21 +286,32 @@ class LunaPetWindow(QWidget):
             self._care_dialog.refresh()
 
     def _finish_temp_action(self) -> None:
-        if self.pet.state in (STATE_EATING, STATE_HAPPY, STATE_PLAYING):
+        if self.pet.state in (STATE_EATING, STATE_HAPPY, STATE_PLAYING, STATE_LOVE, STATE_CELEBRATE):
+            self._gesture = None
             self.pet.set_idle_or_sad()
             self._update_sprite()
 
     # --- Autonomous Walking ---
 
+    @property
+    def is_focusing(self) -> bool:
+        timer = self.pet.internship
+        return timer.pomo_running and timer.pomo_mode == "focus"
+
     def _maybe_start_walk(self) -> None:
-        if self._paused or self._dragging or not self.isVisible():
+        if self.is_focusing:
+            return
+        if self._paused or self._dragging or self._gesture is not None or not self.isVisible():
             return
         if not self.pet.settings.get("random_walk_enabled", True):
             return
         if self.pet.state not in (STATE_IDLE, STATE_SAD):
             return
-        # ~55% chance to go for a little stroll
-        if random.random() > 0.55:
+        roll = random.random()
+        if roll < 0.05 and self.pet.state == STATE_IDLE:
+            self._play_gesture(STATE_GROOM)
+            return
+        if roll > 0.55:
             return
 
         speed_x = random.choice([-2, -1, 1, 2])
@@ -306,7 +369,7 @@ class LunaPetWindow(QWidget):
     # --- Speech & Reminders ---
 
     def _random_speech(self) -> None:
-        if self._paused or not self.isVisible():
+        if self.is_focusing or self._paused or not self.isVisible():
             return
         if not self.pet.settings.get("random_speech_enabled", True):
             return
@@ -325,6 +388,9 @@ class LunaPetWindow(QWidget):
             self.tray.notify(f"{self.pet.name} — Break Time 💜", msg)
 
     def _trigger_hydration_reminder(self) -> None:
+        self.pet.internship.data["hydration_reminders"] += 1
+        self._announce_achievements(self.pet.internship.check_achievements())
+        self.pet.save()
         msg = random.choice(HYDRATION_REMINDER_MESSAGES)
         if self.isVisible():
             self.speak(msg, duration_ms=6500)
@@ -339,6 +405,7 @@ class LunaPetWindow(QWidget):
     # --- Core Interactions ---
 
     def feed_pet(self) -> None:
+        self._gesture = None
         self.stop_walk()
         unlocked = self.pet.feed()
         self._frame_index = 0
@@ -349,6 +416,7 @@ class LunaPetWindow(QWidget):
         self._notify_tray_sync()
 
     def pet_cat(self) -> None:
+        self._gesture = None
         self.stop_walk()
         unlocked = self.pet.pet()
         ach_unlocked = self.pet.internship.record_pet()
@@ -374,8 +442,7 @@ class LunaPetWindow(QWidget):
     def play_with_pet(self) -> None:
         self.stop_walk()
         unlocked = self.pet.play()
-        self._frame_index = 0
-        self._update_sprite()
+        self._play_gesture(STATE_POUNCE)
         self.action_timer.start(3200)
         self.speak(random.choice(PLAY_MESSAGES))
         self._announce_unlocks(unlocked)
@@ -385,8 +452,7 @@ class LunaPetWindow(QWidget):
         self.stop_walk()
         self.action_timer.stop()
         sleeping = self.pet.toggle_sleep()
-        self._frame_index = 0
-        self._update_sprite()
+        self._play_gesture(STATE_YAWN if sleeping else STATE_STRETCH)
         if sleeping:
             self.speak(random.choice(SLEEP_MESSAGES))
         else:
@@ -436,7 +502,13 @@ class LunaPetWindow(QWidget):
             self._announce_achievements(ot_ach)
 
         pomo_event, pomo_ach = intern.tick_pomodoro_second()
+        if pomo_event and intern.data.get("focus_sound"):
+            QApplication.beep()
         if pomo_event == "focus_complete":
+            if self.pet.state != STATE_SLEEPING:
+                self.pet.state = STATE_CELEBRATE
+                self.action_timer.start(1700)
+                self._update_sprite()
             self.pet.save()
             msg = random.choice(POMODORO_BREAK_START_MESSAGES)
             if self.isVisible():
@@ -451,7 +523,7 @@ class LunaPetWindow(QWidget):
             elif self.tray is not None:
                 self.tray.notify(f"{self.pet.name} — Break Over! 💜", msg)
 
-        if intern.work_running or intern.pomo_running:
+        if intern.work_running or intern.pomo_running or pomo_event:
             self._refresh_internship_dialog()
 
     def start_work_timer(self) -> None:
@@ -475,17 +547,22 @@ class LunaPetWindow(QWidget):
         self._announce_achievements(ach)
 
     def start_pomodoro(self) -> None:
+        self._gesture = None
+        self.stop_walk()
         self.pet.internship.start_pomodoro()
+        self._update_sprite()
         self._refresh_internship_dialog()
         self.speak(random.choice(POMODORO_WORK_START_MESSAGES))
 
     def pause_pomodoro(self) -> None:
         self.pet.internship.pause_pomodoro()
+        self._update_sprite()
         self._refresh_internship_dialog()
         self.speak("Pomodoro paused~ 🍅")
 
     def reset_pomodoro(self) -> None:
         self.pet.internship.reset_pomodoro("focus")
+        self._update_sprite()
         self._refresh_internship_dialog()
 
     def log_daily_mood(self, mood_id: str) -> None:
@@ -524,8 +601,11 @@ class LunaPetWindow(QWidget):
         self._notify_tray_sync()
 
     def show_pet(self) -> None:
+        was_hidden = not self.isVisible()
         self.show()
         self.raise_()
+        if was_hidden and self.pet.state == STATE_IDLE and not self.is_focusing:
+            self._play_gesture(STATE_WAVE)
         self.speak(f"{self.pet.name} is back! 💜", duration_ms=3000)
         self._notify_tray_sync()
 
@@ -536,6 +616,27 @@ class LunaPetWindow(QWidget):
             self.show_pet()
 
     # --- Dialogs ---
+
+    def open_tasks(self) -> None:
+        TasksDialog(self).exec()
+
+    def open_mood_journal(self) -> None:
+        MoodJournalDialog(self).exec()
+
+    def celebrate_task(self) -> None:
+        self.pet.internship.data["total_tasks_completed"] += 1
+        self._announce_achievements(self.pet.internship.check_achievements())
+        self.pet.save()
+        self.stop_walk()
+        if self.pet.state != STATE_SLEEPING:
+            self.pet.state = STATE_CELEBRATE
+            self.action_timer.start(1700)
+            self._update_sprite()
+        self.speak("Satu lagi task selesai, Fakiah! ♡")
+
+    def open_focus_mode(self) -> None:
+        dialog = FocusDialog(self)
+        dialog.exec()
 
     def open_care_card(self) -> None:
         if self._care_dialog is None:
@@ -632,7 +733,21 @@ class LunaPetWindow(QWidget):
 
     # --- Mouse Events ---
 
+    def enterEvent(self, event) -> None:  # noqa: N802
+        now = monotonic()
+        if (
+            not self._paused and not self._dragging and self._gesture is None
+            and self.pet.state == STATE_IDLE and not self.is_focusing
+            and now - self._last_curious >= 30
+        ):
+            self._last_curious = now
+            self._play_gesture(STATE_CURIOUS)
+        super().enterEvent(event)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if self._gesture is not None:
+            self._gesture = None
+            self._update_sprite()
         if event.button() == Qt.MouseButton.LeftButton:
             self._dragging = True
             self.stop_walk()
@@ -646,12 +761,12 @@ class LunaPetWindow(QWidget):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
-            self.open_care_card()
-            event.accept()
+            self.mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if self._dragging and (event.buttons() & Qt.MouseButton.LeftButton):
-            new_pos = self.clamp_to_screen(event.globalPosition().toPoint() - self._drag_offset)
+            cursor = event.globalPosition().toPoint()
+            new_pos = self.clamp_to_screen(cursor - self._drag_offset, cursor)
             self.move(new_pos)
             if self.bubble.isVisible():
                 self.bubble.reposition(self._bubble_anchor())
@@ -664,10 +779,34 @@ class LunaPetWindow(QWidget):
             moved_dist = (event.globalPosition().toPoint() - self._drag_start_global).manhattanLength()
             if moved_dist < 6:
                 self.pet_cat()
+                now = monotonic()
+                self._click_count = self._click_count + 1 if now - self._last_click < 0.9 else 1
+                self._last_click = now
+                if self._click_count == 5:
+                    self._click_count = 0
+                    self._show_secret_note()
             else:
                 self.pet.position = [self.x(), self.y()]
                 self.pet.save()
             event.accept()
+
+    def _show_secret_note(self) -> None:
+        self.pet.state = STATE_LOVE
+        self.action_timer.start(3500)
+        self._update_sprite()
+        self.speak("A little letter for you, Fakiah ♡")
+        from lunapet.ui_dialogs import CozyBaseDialog
+
+        note = CozyBaseDialog("Dear Fakiah", icon_name="envelope", parent=self)
+        message = QLabel(
+            "You've been working really hard. Don't forget to appreciate yourself for "
+            "everything you've achieved.\n\n"
+            "Whenever you feel tired, remember that you can always rest and try again.\n\n"
+            "Your little companion,\nLuna ♡"
+        )
+        message.setWordWrap(True)
+        note.card_layout.addWidget(message)
+        note.exec()
 
     def _show_context_menu(self, global_pos: QPoint) -> None:
         menu = QMenu(self)
@@ -722,6 +861,10 @@ class LunaPetWindow(QWidget):
 
         menu.addSeparator()
 
+        menu.addAction("Focus Mode", self.open_focus_mode)
+        menu.addAction("Mood Tracker", self.open_mood_journal)
+        menu.addAction("My Tasks", self.open_tasks)
+
         # Companion Popups
         notes_act = QAction("💌 From Fakiah ♡", self)
         notes_act.triggered.connect(self.open_notes)
@@ -748,6 +891,20 @@ class LunaPetWindow(QWidget):
         menu.addAction(about_act)
 
         menu.addSeparator()
+
+        sizes = menu.addMenu("Luna size")
+        for scale in (2, 3, 4, 5):
+            size = sizes.addAction(f"{scale * SPRITE_LOGICAL_SIZE} px")
+            size.setCheckable(True)
+            size.setChecked(self.sprites.scale == scale)
+            size.triggered.connect(lambda checked=False, value=scale: self.set_pet_size(value))
+
+        messages = menu.addMenu("Random messages")
+        for minutes in (1, 2, 5, 10, 30):
+            action = messages.addAction(f"Every {minutes} min")
+            action.setCheckable(True)
+            action.setChecked(self.pet.settings.get("speech_interval_minutes") == minutes)
+            action.triggered.connect(lambda checked=False, value=minutes: self.set_speech_interval(value))
 
         # Quick Toggles
         on_top_act = QAction("📌 Always on Top", self)

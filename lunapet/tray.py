@@ -88,6 +88,9 @@ class LunaPetTray(QSystemTrayIcon):
         notes_act.triggered.connect(self.pet_window.open_notes)
         self.menu.addAction(notes_act)
 
+        self.menu.addAction("Focus Mode", self.pet_window.open_focus_mode)
+        self.menu.addAction("Mood Tracker", self.pet_window.open_mood_journal)
+        self.menu.addAction("My Tasks", self.pet_window.open_tasks)
         intern_act = QAction("🎓 Internship Survival Mode", self.menu)
         intern_act.triggered.connect(self.pet_window.open_internship_mode)
         self.menu.addAction(intern_act)

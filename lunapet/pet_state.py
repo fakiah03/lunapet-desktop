@@ -33,6 +33,8 @@ class PetState:
         self.unlocked_accessories: list[str] = list(data["unlocked_accessories"])
         self.equipped_accessory: str = data["equipped_accessory"]
         self.position: list[int] | None = data["position"]
+        self.tasks = data["tasks"]
+        self.mood_journal = data["mood_journal"]
         self.welcome_seen: bool = bool(data.get("welcome_seen", False))
         self.settings: dict[str, Any] = dict(data["settings"])
         self.internship: InternshipManager = InternshipManager(dict(data["internship"]))
@@ -182,6 +184,8 @@ class PetState:
             "unlocked_accessories": list(self.unlocked_accessories),
             "equipped_accessory": self.equipped_accessory,
             "position": self.position,
+            "tasks": self.tasks,
+            "mood_journal": self.mood_journal,
             "welcome_seen": self.welcome_seen,
             "settings": dict(self.settings),
             "internship": dict(self.internship.data),

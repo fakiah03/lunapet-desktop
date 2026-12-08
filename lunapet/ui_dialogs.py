@@ -9,13 +9,18 @@ Includes:
 
 from __future__ import annotations
 
+import json
+import sys
 from datetime import date
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QDate, QEasingCurve, QPropertyAnimation, Qt
+from PySide6.QtCore import QDate, QEasingCurve, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QCheckBox,
+    QCalendarWidget,
+    QComboBox,
     QDateEdit,
     QDialog,
     QDoubleSpinBox,
@@ -25,6 +30,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
     QProgressBar,
     QPushButton,
     QSpinBox,
@@ -42,6 +48,7 @@ from lunapet.constants import (
     FROM_FAKI_NOTES,
     MOOD_OPTIONS,
     STATE_HAPPY,
+    STATE_LOVE,
     STATE_IDLE,
 )
 from lunapet.sprites import render_frame, render_pixel_icon
@@ -353,6 +360,11 @@ class CareCardDialog(CozyBaseDialog):
         self.happiness_bar, self.happiness_pct = self._add_stat_bar("heart_purple", "Happiness", "#C084FC")
         self.energy_bar, self.energy_pct = self._add_stat_bar("bolt", "Energy", "#9575CD")
 
+        self.affection_bar, self.affection_pct = self._add_stat_bar("heart_lilac", "Affection", "#D991C1")
+        self.level_label = QLabel()
+        self.level_label.setObjectName("MutedLabel")
+        self.card_layout.addWidget(self.level_label)
+
         btn_grid = QGridLayout()
         btn_grid.setSpacing(8)
 
@@ -445,6 +457,11 @@ class CareCardDialog(CozyBaseDialog):
 
         self.hunger_bar.setValue(pet.hunger)
         self.hunger_pct.setText(f"{pet.hunger}%")
+        affection = min(100, 5 * pet.internship.data.get("total_pets", 0))
+        self.affection_bar.setValue(affection)
+        self.affection_pct.setText(f"{affection}%")
+        xp = pet.total_interactions * 10
+        self.level_label.setText(f"Level {1 + xp // 100} · {xp} XP")
         self.happiness_bar.setValue(pet.happiness)
         self.happiness_pct.setText(f"{pet.happiness}%")
         self.energy_bar.setValue(pet.energy)
@@ -453,6 +470,220 @@ class CareCardDialog(CozyBaseDialog):
         self.sleep_btn.setText("☀️ Wake Up" if pet.state == "sleeping" else "🌙 Sleep")
         pm = render_frame(pet.state, 0, accessory=pet.equipped_accessory, scale=2)
         self.avatar_label.setPixmap(pm)
+
+
+class FocusDialog(CozyBaseDialog):
+    """Controls for the shared Pomodoro timer."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__("Focus Mode", icon_name="clock", parent=pet_window)
+        self.pet_window = pet_window
+        self.timer = pet_window.pet.internship
+        self.status = QLabel()
+        self.count = QLabel()
+        self.card_layout.addWidget(self.status)
+        self.card_layout.addWidget(self.count)
+
+        for mode, key, title in (
+            ("focus", "focus_minutes", "Focus"),
+            ("break", "short_break_minutes", "Short break"),
+        ):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(title))
+            minutes = QSpinBox()
+            minutes.setRange(1, 180)
+            minutes.setSuffix(" min")
+            minutes.setValue(self.timer.pomodoro_minutes(mode))
+            minutes.valueChanged.connect(
+                lambda value, field=key: self._save_option(field, value)
+            )
+            row.addWidget(minutes)
+            self.card_layout.addLayout(row)
+
+        sound = QCheckBox("Play a sound when a session ends")
+        sound.setChecked(self.timer.data.get("focus_sound", False))
+        sound.toggled.connect(lambda value: self._save_option("focus_sound", value))
+        self.card_layout.addWidget(sound)
+
+        actions = QHBoxLayout()
+        self.toggle = QPushButton()
+        self.toggle.clicked.connect(self._toggle_timer)
+        actions.addWidget(self.toggle)
+        reset = QPushButton("Reset")
+        reset.clicked.connect(pet_window.reset_pomodoro)
+        actions.addWidget(reset)
+        self.card_layout.addLayout(actions)
+        self.refresh_timer = QTimer(self, interval=200)
+        self.refresh_timer.timeout.connect(self.refresh)
+        self.refresh_timer.start()
+        self.refresh()
+
+    def _save_option(self, key: str, value: int | bool) -> None:
+        mode = self.timer.pomo_mode
+        untouched = (
+            not self.timer.pomo_running
+            and self.timer.pomo_remaining_seconds == self.timer.pomodoro_minutes(mode) * 60
+        )
+        self.timer.data[key] = value
+        if untouched:
+            self.timer.reset_pomodoro(mode)
+        self.pet_window.pet.save()
+        self.refresh()
+
+    def _toggle_timer(self) -> None:
+        if self.timer.pomo_running:
+            self.pet_window.pause_pomodoro()
+        else:
+            self.pet_window.start_pomodoro()
+        self.refresh()
+
+    def refresh(self) -> None:
+        mode = self.timer.pomo_mode
+        elapsed = self.timer.pomo_remaining_seconds < self.timer.pomodoro_minutes(mode) * 60
+        phase = "Focus" if mode == "focus" else "Short break"
+        self.status.setText(f"{phase}  {self.timer.format_mmss(self.timer.pomo_remaining_seconds)}")
+        self.count.setText(f"Sessions completed  {self.timer.data.get('total_pomodoros', 0)}")
+        self.toggle.setText("Pause" if self.timer.pomo_running else "Resume" if elapsed else "Start")
+
+
+class TasksDialog(CozyBaseDialog):
+    """Local task list with optional deadlines and daily completion count."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__("My Tasks", icon_name="calendar", parent=pet_window)
+        self.pet_window = pet_window
+        self.tasks = pet_window.pet.tasks
+        self.progress = QLabel()
+        self.card_layout.addWidget(self.progress)
+        self.items = QListWidget()
+        self.items.currentRowChanged.connect(self._load_task)
+        self.card_layout.addWidget(self.items)
+        self.title = QLineEdit(placeholderText="Task name", maxLength=150)
+        self.card_layout.addWidget(self.title)
+        self.has_deadline = QCheckBox("Deadline")
+        self.deadline = QDateEdit(QDate.currentDate(), calendarPopup=True)
+        self.has_deadline.toggled.connect(self.deadline.setEnabled)
+        deadline_row = QHBoxLayout()
+        deadline_row.addWidget(self.has_deadline)
+        deadline_row.addWidget(self.deadline)
+        self.card_layout.addLayout(deadline_row)
+        actions = QHBoxLayout()
+        for label, callback in (
+            ("New", lambda: self.items.setCurrentRow(-1)),
+            ("Save", self._save),
+            ("Done / Undo", self._toggle_done),
+            ("Delete", self._delete),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(callback)
+            actions.addWidget(button)
+        self.card_layout.addLayout(actions)
+        self._refresh()
+
+    def _load_task(self, row: int) -> None:
+        task = self.tasks[row] if 0 <= row < len(self.tasks) else {}
+        self.title.setText(task.get("title", ""))
+        deadline = QDate.fromString(task.get("deadline", ""), Qt.DateFormat.ISODate)
+        self.has_deadline.setChecked(deadline.isValid())
+        self.deadline.setEnabled(deadline.isValid())
+        self.deadline.setDate(deadline if deadline.isValid() else QDate.currentDate())
+
+    def _refresh(self, selected: int = -1) -> None:
+        self.items.blockSignals(True)
+        self.items.clear()
+        for task in self.tasks:
+            mark = "[x]" if task["completed"] else "[ ]"
+            deadline = f" ({task['deadline']})" if task["deadline"] else ""
+            self.items.addItem(f"{mark} {task['title']}{deadline}")
+        self.items.setCurrentRow(selected)
+        self.items.blockSignals(False)
+        self._load_task(selected)
+        today = date.today().isoformat()
+        self.progress.setText(f"Completed today  {sum(t['completed'] == today for t in self.tasks)}")
+
+    def _save(self) -> None:
+        title = self.title.text().strip()
+        if not title:
+            return
+        row = self.items.currentRow()
+        if row < 0:
+            row = len(self.tasks)
+            self.tasks.append({"completed": ""})
+        deadline = self.deadline.date().toString(Qt.DateFormat.ISODate) if self.has_deadline.isChecked() else ""
+        self.tasks[row].update(title=title, deadline=deadline)
+        self.pet_window.pet.save()
+        self._refresh(row)
+
+    def _toggle_done(self) -> None:
+        row = self.items.currentRow()
+        if row < 0:
+            return
+        task = self.tasks[row]
+        task["completed"] = "" if task["completed"] else date.today().isoformat()
+        self.pet_window.pet.save()
+        self._refresh(row)
+        if task["completed"]:
+            self.pet_window.celebrate_task()
+
+    def _delete(self) -> None:
+        row = self.items.currentRow()
+        if row >= 0:
+            self.tasks.pop(row)
+            self.pet_window.pet.save()
+            self._refresh()
+
+
+class MoodJournalDialog(CozyBaseDialog):
+    """Private daily journal with a color-coded monthly calendar."""
+
+    MOODS = {
+        "Happy": "#E0BBE4", "Calm": "#F3E8FF", "Tired": "#D5C6EE",
+        "Stressed": "#BA9AD8", "Sad": "#C1B0EA", "Motivated": "#D9A9EC",
+    }
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__("Mood Tracker", icon_name="calendar", parent=pet_window)
+        self.pet_window = pet_window
+        self.entries = pet_window.pet.mood_journal
+        self.calendar = QCalendarWidget()
+        self.calendar.setMaximumDate(QDate.currentDate())
+        self.card_layout.addWidget(self.calendar)
+        self.mood = QComboBox()
+        self.mood.addItems(self.MOODS)
+        self.card_layout.addWidget(self.mood)
+        self.note = QLineEdit(placeholderText="Personal note (optional)", maxLength=240)
+        self.card_layout.addWidget(self.note)
+        save = QPushButton("Save mood")
+        save.clicked.connect(self._save)
+        self.card_layout.addWidget(save)
+        self.calendar.selectionChanged.connect(self._load)
+        for day, entry in self.entries.items():
+            self._color_day(day, entry["mood"])
+        self._load()
+
+    def _day(self) -> str:
+        return self.calendar.selectedDate().toString(Qt.DateFormat.ISODate)
+
+    def _color_day(self, day: str, mood: str) -> None:
+        from PySide6.QtGui import QTextCharFormat
+
+        date_value = QDate.fromString(day, Qt.DateFormat.ISODate)
+        if date_value.isValid() and mood in self.MOODS:
+            style = QTextCharFormat()
+            style.setBackground(QColor(self.MOODS[mood]))
+            self.calendar.setDateTextFormat(date_value, style)
+
+    def _load(self) -> None:
+        entry = self.entries.get(self._day(), {})
+        self.mood.setCurrentIndex(max(0, self.mood.findText(entry.get("mood", ""))))
+        self.note.setText(entry.get("note", ""))
+
+    def _save(self) -> None:
+        day, mood = self._day(), self.mood.currentText()
+        self.entries[day] = {"mood": mood, "note": self.note.text().strip()}
+        self._color_day(day, mood)
+        self.pet_window.pet.save()
+        self.pet_window.speak("Luna teman awak, Fakiah. One step at a time ♡")
 
 
 class InternshipDialog(CozyBaseDialog):
@@ -520,7 +751,7 @@ class InternshipDialog(CozyBaseDialog):
         p_lay = QVBoxLayout(pomo_card)
         p_lay.setContentsMargins(12, 10, 12, 10)
         p_lay.setSpacing(6)
-        p_header = _pixel_section_header("sparkle", "Pomodoro Mode (25m / 5m)")
+        p_header = _pixel_section_header("sparkle", "Pomodoro Mode")
         self.pomo_mode_badge = QLabel("Focus 🍅")
         self.pomo_mode_badge.setObjectName("BadgeLabel")
         p_header.addWidget(self.pomo_mode_badge)
@@ -956,7 +1187,7 @@ class WelcomeDialog(CozyBaseDialog):
 
         cat_lbl = QLabel()
         cat_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cat_lbl.setPixmap(render_frame(STATE_HAPPY, 0, accessory=pet_window.pet.equipped_accessory, scale=3))
+        cat_lbl.setPixmap(render_frame(STATE_LOVE, 0, accessory=pet_window.pet.equipped_accessory, scale=3))
         self.card_layout.addWidget(cat_lbl)
 
         hi_lbl = QLabel(f"Hi, {DEFAULT_OWNER_NAME}! ♡")
@@ -978,7 +1209,7 @@ class WelcomeDialog(CozyBaseDialog):
         friends_btn.setObjectName("PrimaryButton")
         friends_btn.setStyleSheet(
             f"QPushButton {{ background-color: {COLORS['lavender']}; color: {COLORS['text_primary']}; "
-            "border-radius: 16px; padding: 9px 16px; font-weight: 700; font-size: 10pt; }}"
+            "border-radius: 16px; padding: 9px 16px; font-weight: 700; font-size: 10pt; }"
             f"QPushButton:hover {{ background-color: {COLORS['violet']}; color: #FFFFFF; }}"
         )
         friends_btn.clicked.connect(self._accept_friendship)
@@ -1000,10 +1231,17 @@ class NotesDialog(CozyBaseDialog):
     """'From Fakiah ♡' paginated comfort note viewer with pixel envelope."""
 
     def __init__(self, pet_window: LunaPetWindow) -> None:
-        super().__init__(f"From {DEFAULT_OWNER_NAME} ♡", icon_name="heart_purple", parent=pet_window)
+        super().__init__("Little Notes from Luna ♡", icon_name="heart_purple", parent=pet_window)
         self.pet_window = pet_window
         self.notes = list(FROM_FAKI_NOTES)
-        self.index = 0
+        root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        try:
+            notes = json.loads((root / "config" / "messages.json").read_text(encoding="utf-8-sig"))["little_notes"]
+            if isinstance(notes, list) and all(isinstance(note, str) and note.strip() for note in notes) and notes:
+                self.notes = notes
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        self.index = date.today().toordinal() % len(self.notes)
         self.setFixedWidth(300)
 
         env_lbl = QLabel()
@@ -1083,7 +1321,7 @@ class AboutDialog(CozyBaseDialog):
         top.addLayout(info)
         self.card_layout.addLayout(top)
 
-        pill = QLabel("My little productivity and mood buddy. ♡")
+        pill = QLabel("A little purple companion for your everyday journey.")
         pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pill.setWordWrap(True)
         pill.setStyleSheet(
@@ -1092,3 +1330,4 @@ class AboutDialog(CozyBaseDialog):
             "padding: 8px 12px; font-size: 9pt; font-weight: 600;"
         )
         self.card_layout.addWidget(pill)
+        self.card_layout.addWidget(QLabel("Made with ♡ by Fakiah."), alignment=Qt.AlignmentFlag.AlignCenter)

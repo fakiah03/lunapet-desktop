@@ -13,7 +13,7 @@ from lunapet.tray import LunaPetTray
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("LunaPet")
+    app.setApplicationName("Luna for Fakiah")
     app.setQuitOnLastWindowClosed(False)
 
     window = LunaPetWindow()

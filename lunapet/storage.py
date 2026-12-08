@@ -14,11 +14,15 @@ from lunapet.constants import (
     DEFAULT_PAYDAY_DAY,
     DEFAULT_PET_NAME,
     DEFAULT_WORK_HOURS_LIMIT,
+    SPRITE_SCALE,
 )
 
 
 def default_save_path() -> Path:
     """Return the default user-local JSON save path."""
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        return Path(local) / "LunaForFakiah" / "lunapet_save.json"
     appdata = os.environ.get("APPDATA")
     if appdata:
         base_dir = Path(appdata) / "LunaPet"
@@ -41,7 +45,12 @@ def default_internship_data() -> dict[str, Any]:
         "total_work_sessions": 0,
         "total_work_seconds": 0,
         "total_pomodoros": 0,
+        "focus_minutes": 25,
+        "short_break_minutes": 5,
+        "focus_sound": False,
         "total_pets": 0,
+        "total_tasks_completed": 0,
+        "hydration_reminders": 0,
         "overtime_triggered_count": 0,
         "mood_history": {},  # {"YYYY-MM-DD": "thriving"}
         "unlocked_achievements": [],
@@ -59,6 +68,8 @@ def default_data() -> dict[str, Any]:
         "unlocked_accessories": ["none"],
         "equipped_accessory": "none",
         "position": None,
+        "tasks": [],
+        "mood_journal": {},
         "welcome_seen": False,
         "settings": {
             "always_on_top": True,
@@ -66,6 +77,8 @@ def default_data() -> dict[str, Any]:
             "break_interval_minutes": DEFAULT_BREAK_MINUTES,
             "hydration_reminder_enabled": True,
             "hydration_interval_minutes": DEFAULT_HYDRATION_MINUTES,
+            "sprite_scale": SPRITE_SCALE,
+            "speech_interval_minutes": 2,
             "random_walk_enabled": True,
             "random_speech_enabled": True,
             "launch_on_startup": False,
@@ -87,15 +100,20 @@ class StorageManager:
 
     def __init__(self, path: Path | str | None = None) -> None:
         self.path = Path(path) if path is not None else default_save_path()
+        appdata = os.environ.get("APPDATA")
+        self.legacy_path = Path(appdata) / "LunaPet" / "lunapet_save.json" if path is None and appdata else None
 
     def load(self) -> dict[str, Any]:
         """Load saved data, merging safely with defaults if fields are missing or corrupt."""
         defaults = default_data()
-        if not self.path.exists():
+        source = self.path
+        if not source.exists() and self.legacy_path is not None:
+            source = self.legacy_path
+        if not source.exists():
             return defaults
 
         try:
-            raw = self.path.read_text(encoding="utf-8")
+            raw = source.read_text(encoding="utf-8")
             parsed = json.loads(raw)
             if not isinstance(parsed, dict):
                 return defaults
@@ -103,6 +121,21 @@ class StorageManager:
             return defaults
 
         merged = defaults.copy()
+        tasks = parsed.get("tasks")
+        if isinstance(tasks, list):
+            merged["tasks"] = [
+                {field: item.get(field, "") for field in ("title", "deadline", "completed")}
+                for item in tasks
+                if isinstance(item, dict) and isinstance(item.get("title"), str)
+                and all(isinstance(item.get(field, ""), str) for field in ("deadline", "completed"))
+            ]
+        journal = parsed.get("mood_journal")
+        if isinstance(journal, dict):
+            merged["mood_journal"] = {
+                day: entry for day, entry in journal.items()
+                if isinstance(entry, dict) and isinstance(entry.get("mood"), str)
+                and isinstance(entry.get("note"), str)
+            }
         name = parsed.get("name")
         if isinstance(name, str) and name.strip():
             merged["name"] = name.strip()[:24]
@@ -150,6 +183,11 @@ class StorageManager:
                         settings[key] = max(1, min(240, int(val)))
                     except (TypeError, ValueError):
                         settings[key] = default_val
+            for key, lower, upper in (("sprite_scale", 2, 5), ("speech_interval_minutes", 1, 60)):
+                try:
+                    settings[key] = max(lower, min(upper, int(saved_settings.get(key, settings[key]))))
+                except (ValueError, TypeError, OverflowError):
+                    pass
             merged["settings"] = settings
 
         saved_intern = parsed.get("internship")
@@ -174,6 +212,12 @@ class StorageManager:
             intern["overtime_alerts_enabled"] = bool(
                 saved_intern.get("overtime_alerts_enabled", True)
             )
+            for key in ("focus_minutes", "short_break_minutes"):
+                try:
+                    intern[key] = max(1, min(180, int(saved_intern.get(key, intern[key]))))
+                except (ValueError, TypeError, OverflowError):
+                    pass
+            intern["focus_sound"] = saved_intern.get("focus_sound") is True
             for int_key in (
                 "survival_streak",
                 "best_streak",
@@ -181,6 +225,8 @@ class StorageManager:
                 "total_work_seconds",
                 "total_pomodoros",
                 "total_pets",
+                "total_tasks_completed",
+                "hydration_reminders",
                 "overtime_triggered_count",
             ):
                 try:

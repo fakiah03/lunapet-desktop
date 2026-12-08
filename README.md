@@ -1,4 +1,4 @@
-# LunaPet 💜🐾
+# Luna for Fakiah 💜🐾
 
 A cozy, pastel-purple pixel-art virtual cat that lives right on your Windows desktop — keeping you company while you code, study, or work, with gentle motivation, break & hydration reminders, and unlockable pixel accessories.
 
@@ -22,7 +22,7 @@ A cozy, pastel-purple pixel-art virtual cat that lives right on your Windows des
   - 🧙 Starlight Hat (15 interactions)
   - 👑 Royal Crown (22 interactions)
 - **Customizable Pet Name**: Rename your companion anytime.
-- **Automatic Local JSON Saving**: Progress, stats, unlocked accessories, settings, and desktop position are automatically saved to `%APPDATA%\LunaPet\lunapet_save.json`.
+- **Automatic Local JSON Saving**: Progress, stats, unlocked accessories, settings, and desktop position are automatically saved to `%LOCALAPPDATA%\LunaForFakiah\lunapet_save.json`.
 - **System Tray Integration**: Hide Luna to the tray, pause animations, toggle Always-on-Top, or summon her back with a click.
 - **Optional Launch on Windows Startup**: Toggleable right inside Settings.
 
@@ -47,7 +47,7 @@ A cozy, pastel-purple pixel-art virtual cat that lives right on your Windows des
 
 ```powershell
 # 1. Navigate to the LunaPet folder
-cd C:\Users\nuruf\.gemini\antigravity\scratch\LunaPet
+cd D:\antigravity\scratch\LunaPet
 
 # 2. Create a virtual environment
 py -m venv .venv
@@ -91,10 +91,10 @@ pyinstaller --noconfirm --onefile --windowed --add-data "assets;assets" --name L
 
 Your executable will be created at:
 ```
-dist\LunaPet.exe
+dist\LunaForFakiah.exe
 ```
 
-You can double-click `dist\LunaPet.exe` to run it anywhere on Windows, and the **Launch on Windows startup** toggle in Settings will automatically register `LunaPet.exe` in your Windows user startup registry!
+You can double-click `dist\LunaForFakiah.exe` to run it anywhere on Windows, and the **Launch on Windows startup** toggle in Settings will automatically register `LunaForFakiah.exe` in your Windows user startup registry!
 
 ---
 
@@ -120,3 +120,17 @@ LunaPet/
     ├── test_mvp.py          # MVP verification tests
     └── test_full.py         # Full feature test suite
 ```
+
+## Focus, mood and tasks
+
+Open **Focus Mode**, **Mood Tracker** or **My Tasks** from Luna's right-click menu or from the system tray. Focus Mode and the Internship panel show the same Pomodoro session. The Focus Mode popup can change the focus and break lengths and enable transition sounds.
+
+The monthly mood calendar highlights days with saved entries. Select a highlighted date to read or edit that day's mood and note. In My Tasks, select **New** to start another entry, **Save** to keep it, or **Done / Undo** to toggle completion. The optional deadline is stored with the task.
+
+Luna uses the original artwork in `assets/luna_base.png`. Walk, Eat and Sleep each use four illustrated frames in `assets/animations/luna-poses.png`. Other states animate the original illustration with transforms, props or effects.
+
+Run `create-shortcuts.ps1` after building if you want Desktop and Start Menu shortcuts that point to the executable in `dist`.
+
+A little purple companion for your everyday journey.
+
+Made with ♡ by Fakiah.

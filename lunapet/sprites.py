@@ -1,13 +1,9 @@
-"""Programmatic kawaii pixel-art sprite generator for LunaPet.
-
-Generates crisp 32x32 pixel-art frames scaled with nearest-neighbor filtering
-for every animation state, direction, and unlockable accessory — zero external
-image assets required.
-"""
+"""Render Luna from the original artwork with animated props and accessories."""
 
 from __future__ import annotations
 
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt
@@ -22,8 +18,17 @@ from lunapet.constants import (
     STATE_IDLE,
     STATE_PLAYING,
     STATE_SAD,
+    STATE_LOVE,
+    STATE_CELEBRATE,
+    STATE_CODING,
     STATE_SLEEPING,
     STATE_WALKING,
+    STATE_STRETCH,
+    STATE_GROOM,
+    STATE_WAVE,
+    STATE_POUNCE,
+    STATE_YAWN,
+    STATE_CURIOUS,
 )
 
 # Pixel-art palette
@@ -39,8 +44,6 @@ C_NOSE = QColor("#E892B3")
 C_TEAR = QColor("#A8D8FF")
 C_GOLD = QColor("#F7D070")
 C_GOLD_DARK = QColor("#D9A84E")
-C_FISH = QColor("#B8A1E3")
-C_BOWL = QColor("#9575CD")
 C_RIBBON = QColor("#F4A6C1")
 C_RIBBON_DARK = QColor("#D87A9E")
 C_FLOWER = QColor("#FAF5FF")
@@ -121,283 +124,17 @@ def _draw_z(c: PixelCanvas, x: int, y: int, small: bool = False) -> None:
         c.hline(x, x + 3, y + 3, C_ACCENT)
 
 
-def _draw_shadow(c: PixelCanvas, y: int = 29, width: int = 16) -> None:
-    x0 = (32 - width) // 2
-    c.hline(x0 + 1, x0 + width - 2, y, C_SHADOW)
-    c.hline(x0, x0 + width - 1, y + 1, C_SHADOW)
-
-
-def _draw_tail(c: PixelCanvas, wag_phase: int, dy: int = 0) -> None:
-    """Draw a curled pastel tail on the left side of the cat."""
-    sway = (0, 1, 0, -1)[wag_phase % 4]
-    curl = ((10, 25), (8, 25), (6, 24), (5, 22), (4 + sway, 20), (4 + sway, 18))
-    for x, y in curl:
-        c.rect(x - 2, y + dy - 2, 5, 5, C_OUTLINE)
-    for x, y in curl:
-        c.rect(x - 1, y + dy - 1, 3, 3, C_COAT)
-        c.px(x, y + dy - 1, C_COAT_LIGHT)
-    x, y = curl[-1]
-    c.rect(x - 1, y + dy - 1, 3, 3, C_CREAM)
-
-
-def _draw_standing_cat_body(
-    c: PixelCanvas,
-    head_dy: int = 0,
-    body_dy: int = 0,
-    walk_frame: int | None = None,
-    droopy_ears: bool = False,
-) -> tuple[int, int]:
-    """Draw the main kawaii cat silhouette (ears, head, plump body, paws).
-
-    Returns (head_x, head_y) top-left anchor of the head for face & accessories.
-    """
-    hx = 9
-    hy = 8 + head_dy
-    by = 19 + body_dy
-
-    # --- Body ---
-    # Outline
-    c.hline(11, 21, by, C_OUTLINE)
-    c.rect(10, by + 1, 13, 7, C_OUTLINE)
-    c.hline(11, 21, by + 8, C_OUTLINE)
-    # Fur fill (creamy white body with soft lavender back patch)
-    c.rect(11, by + 1, 11, 7, C_CREAM)
-    c.rect(11, by + 1, 4, 4, C_FUR)
-    c.rect(12, by + 1, 2, 2, C_FUR_LIGHT)
-    c.rect(14, by + 3, 5, 4, C_BELLY)
-
-    # --- Paws ---
-    if walk_frame is None:
-        # Sitting / standing neat paws
-        for px in (11, 19):
-            c.rect(px, by + 7, 3, 2, C_OUTLINE)
-            c.rect(px + 1, by + 7, 1, 1, C_CREAM)
-        c.rect(12, by + 7, 2, 2, C_CREAM)
-        c.rect(19, by + 7, 2, 2, C_CREAM)
-        c.hline(11, 14, by + 9, C_OUTLINE)
-        c.hline(18, 21, by + 9, C_OUTLINE)
-    else:
-        # Walking animated paws (4 frames)
-        offsets = [
-            (0, 1, 1, 0),
-            (1, 0, 0, 1),
-            (0, -1, 1, 0),
-            (-1, 0, 0, -1),
-        ][walk_frame % 4]
-        p1x, p1y, p2x, p2y = 11 + offsets[0], by + 8 + offsets[1], 19 + offsets[2], by + 8 + offsets[3]
-        for px, py in ((p1x, p1y), (p2x, p2y)):
-            c.rect(px, py - 1, 3, 2, C_OUTLINE)
-            c.px(px + 1, py - 1, C_CREAM)
-            c.px(px + 1, py, C_FUR_LIGHT)
-
-    # --- Head (round chibi head) ---
-    c.hline(hx + 2, hx + 12, hy, C_OUTLINE)
-    c.hline(hx + 1, hx + 13, hy + 1, C_OUTLINE)
-    c.rect(hx, hy + 2, 15, 8, C_OUTLINE)
-    c.rect(hx - 1, hy + 5, 17, 4, C_OUTLINE)
-    c.hline(hx, hx + 14, hy + 10, C_OUTLINE)
-    c.hline(hx + 2, hx + 12, hy + 11, C_OUTLINE)
-
-    # Lilac tabby cap and a white blaze that opens into rounded cheeks.
-    c.hline(hx + 2, hx + 12, hy + 1, C_COAT_LIGHT)
-    c.rect(hx + 1, hy + 2, 13, 8, C_COAT)
-    c.hline(hx + 1, hx + 13, hy + 10, C_CREAM)
-    c.rect(hx, hy + 7, 15, 2, C_CREAM)
-    c.hline(hx + 1, hx + 13, hy + 9, C_CREAM)
-    c.px(hx + 7, hy + 3, C_CREAM)
-    c.rect(hx + 6, hy + 4, 3, 2, C_CREAM)
-    c.hline(hx + 5, hx + 9, hy + 6, C_CREAM)
-    c.vline(hx + 5, hy + 1, hy + 2, C_COAT_SHADE)
-    c.vline(hx + 7, hy + 1, hy + 2, C_ACCENT)
-    c.vline(hx + 9, hy + 1, hy + 2, C_COAT_SHADE)
-    c.hline(hx, hx + 2, hy + 6, C_COAT_SHADE)
-    c.hline(hx + 12, hx + 14, hy + 6, C_COAT_SHADE)
-
-    # --- Ears ---
-    if droopy_ears:
-        # Left droopy ear
-        c.rect(hx - 1, hy + 1, 3, 3, C_OUTLINE)
-        c.px(hx, hy + 2, C_FUR)
-        c.px(hx + 1, hy + 2, C_BELLY)
-        # Right droopy ear
-        c.rect(hx + 13, hy + 1, 3, 3, C_OUTLINE)
-        c.px(hx + 14, hy + 2, C_FUR)
-        c.px(hx + 13, hy + 2, C_BELLY)
-    else:
-        # Left perky triangular ear
-        c.px(hx + 1, hy - 4, C_OUTLINE)
-        c.hline(hx + 1, hx + 2, hy - 3, C_OUTLINE)
-        c.hline(hx + 1, hx + 3, hy - 2, C_OUTLINE)
-        c.hline(hx + 1, hx + 4, hy - 1, C_OUTLINE)
-        c.px(hx + 2, hy - 2, C_BLUSH)
-        c.px(hx + 2, hy - 1, C_BLUSH)
-        c.px(hx + 3, hy - 1, C_FUR)
-
-        # Right perky triangular ear
-        c.px(hx + 13, hy - 4, C_OUTLINE)
-        c.hline(hx + 12, hx + 13, hy - 3, C_OUTLINE)
-        c.hline(hx + 11, hx + 13, hy - 2, C_OUTLINE)
-        c.hline(hx + 10, hx + 13, hy - 1, C_OUTLINE)
-        c.px(hx + 12, hy - 2, C_BLUSH)
-        c.px(hx + 12, hy - 1, C_BLUSH)
-        c.px(hx + 11, hy - 1, C_FUR)
-
-    # Anchor the collar to the chin so it stays visible when Luna bobs.
-    collar_y = hy + 12
-    c.hline(hx + 4, hx + 11, collar_y, C_ACCENT)
-    for bow_x in (hx + 3, hx + 6):
-        c.rect(bow_x, collar_y, 3, 3, C_OUTLINE)
-        c.px(bow_x + 1, collar_y + 1, C_COAT_LIGHT)
-    c.px(hx + 6, collar_y + 1, C_ACCENT)
-    c.rect(hx + 9, collar_y + 1, 3, 2, C_GOLD_DARK)
-    c.px(hx + 10, collar_y + 1, C_GOLD)
-    c.px(hx + 10, collar_y + 2, C_OUTLINE)
-
-    return hx, hy
-
-
-def _draw_face(
-    c: PixelCanvas,
-    hx: int,
-    hy: int,
-    expression: str = "normal",
-) -> None:
-    """Draw expressive kawaii eyes, rosy cheeks, nose, and mouth."""
-    # Rosy cheeks
-    c.rect(hx + 2, hy + 7, 2, 1, C_BLUSH)
-    c.rect(hx + 11, hy + 7, 2, 1, C_BLUSH)
-    c.hline(hx + 1, hx + 2, hy + 8, C_COAT_SHADE)
-    c.hline(hx + 12, hx + 13, hy + 8, C_COAT_SHADE)
-
-    # Nose
-    c.px(hx + 7, hy + 7, C_NOSE)
-
-    if expression == "normal":
-        # Big shiny eyes
-        for ex in (hx + 4, hx + 10):
-            c.rect(ex, hy + 4, 2, 3, C_EYE)
-            c.px(ex, hy + 5, C_CREAM)  # sparkle
-        # Cute :3 mouth
-        c.px(hx + 6, hy + 8, C_OUTLINE)
-        c.px(hx + 8, hy + 8, C_OUTLINE)
-
-    elif expression == "blink":
-        # Closed happy blink lines
-        c.hline(hx + 4, hx + 5, hy + 6, C_EYE)
-        c.hline(hx + 10, hx + 11, hy + 6, C_EYE)
-        c.px(hx + 6, hy + 8, C_OUTLINE)
-        c.px(hx + 8, hy + 8, C_OUTLINE)
-
-    elif expression == "happy":
-        # Joyful ^ ^ eyes
-        for ex in (hx + 4, hx + 10):
-            c.px(ex, hy + 6, C_EYE)
-            c.px(ex + 1, hy + 5, C_EYE)
-            c.px(ex + 2, hy + 6, C_EYE)
-        # Happy open smile
-        c.px(hx + 6, hy + 8, C_OUTLINE)
-        c.px(hx + 7, hy + 9, C_BLUSH)
-        c.px(hx + 8, hy + 8, C_OUTLINE)
-
-    elif expression == "eating_open":
-        # Happy eyes + open nom mouth
-        c.hline(hx + 4, hx + 5, hy + 5, C_EYE)
-        c.hline(hx + 10, hx + 11, hy + 5, C_EYE)
-        c.rect(hx + 6, hy + 8, 3, 2, C_BLUSH)
-        c.px(hx + 7, hy + 8, C_NOSE)
-
-    elif expression == "eating_closed":
-        c.hline(hx + 4, hx + 5, hy + 6, C_EYE)
-        c.hline(hx + 10, hx + 11, hy + 6, C_EYE)
-        c.hline(hx + 6, hx + 8, hy + 8, C_OUTLINE)
-
-    elif expression == "sad":
-        # Teary big eyes
-        for ex in (hx + 4, hx + 10):
-            c.rect(ex, hy + 5, 2, 2, C_EYE)
-            c.px(ex, hy + 5, C_CREAM)
-            c.px(ex + 1, hy + 7, C_TEAR)
-        # Little frown
-        c.px(hx + 6, hy + 9, C_OUTLINE)
-        c.px(hx + 7, hy + 8, C_OUTLINE)
-        c.px(hx + 8, hy + 9, C_OUTLINE)
-
-
-def _draw_sleeping_cat(c: PixelCanvas, frame: int) -> tuple[int, int]:
-    """Draw a curled-up loaf/sleeping pastel cat."""
-    breath = 1 if frame in (1, 2) else 0
-    by = 18 + breath
-
-    _draw_shadow(c, y=29, width=20)
-
-    # Curled loaf body
-    c.hline(8, 23, by, C_OUTLINE)
-    c.hline(7, 24, by + 1, C_OUTLINE)
-    c.rect(6, by + 2, 20, 7, C_OUTLINE)
-    c.hline(7, 24, by + 9, C_OUTLINE)
-
-    c.hline(8, 23, by + 1, C_COAT_LIGHT)
-    c.rect(7, by + 2, 18, 7, C_COAT_SHADE)
-    c.rect(9, by + 4, 8, 4, C_BELLY)
-    # Curled tail tucked in front
-    c.hline(8, 14, by + 8, C_COAT_LIGHT)
-    c.hline(13, 15, by + 8, C_CREAM)
-
-    # Head tucked on right
-    hx = 13
-    hy = by - 3
-    c.hline(hx + 1, hx + 10, hy, C_OUTLINE)
-    c.rect(hx, hy + 1, 12, 8, C_OUTLINE)
-    c.hline(hx + 1, hx + 10, hy + 9, C_OUTLINE)
-    c.rect(hx + 1, hy + 1, 10, 8, C_COAT)
-    c.hline(hx + 2, hx + 9, hy + 1, C_COAT_LIGHT)
-    c.rect(hx + 1, hy + 6, 10, 2, C_CREAM)
-    c.rect(hx + 5, hy + 3, 2, 3, C_CREAM)
-    c.vline(hx + 4, hy + 1, hy + 2, C_COAT_SHADE)
-    c.vline(hx + 6, hy + 1, hy + 2, C_ACCENT)
-    c.vline(hx + 8, hy + 1, hy + 2, C_COAT_SHADE)
-
-    # Ears
-    c.px(hx + 2, hy - 2, C_OUTLINE)
-    c.hline(hx + 1, hx + 3, hy - 1, C_OUTLINE)
-    c.px(hx + 2, hy - 1, C_BLUSH)
-
-    c.px(hx + 9, hy - 2, C_OUTLINE)
-    c.hline(hx + 8, hx + 10, hy - 1, C_OUTLINE)
-    c.px(hx + 9, hy - 1, C_BLUSH)
-
-    # Peaceful sleeping eyes & cheeks
-    c.hline(hx + 2, hx + 4, hy + 5, C_EYE)
-    c.hline(hx + 7, hx + 9, hy + 5, C_EYE)
-    c.px(hx + 2, hy + 6, C_BLUSH)
-    c.px(hx + 9, hy + 6, C_BLUSH)
-    c.px(hx + 6, hy + 6, C_NOSE)
-
-    # Animated floating Zzz
-    if frame == 0:
-        _draw_z(c, 24, 11, small=True)
-    elif frame == 1:
-        _draw_z(c, 25, 9, small=True)
-        _draw_z(c, 22, 13, small=True)
-    elif frame == 2:
-        _draw_z(c, 26, 7, small=False)
-        _draw_z(c, 23, 12, small=True)
-    else:
-        _draw_z(c, 26, 6, small=False)
-
-    return hx - 1, hy
-
-
 def _draw_accessory(c: PixelCanvas, accessory: str, hx: int, hy: int) -> None:
     """Render an unlockable pixel-art accessory anchored to the cat's head."""
     if accessory == "none":
         return
 
-    if accessory == "ribbon":
+    if accessory in ("ribbon", "lavender_bow"):
         # Sweet pink-lavender bow near right ear
         rx, ry = hx + 9, hy - 2
-        c.rect(rx, ry, 2, 2, C_RIBBON)
-        c.rect(rx + 3, ry, 2, 2, C_RIBBON)
+        bow = C_COAT if accessory == "lavender_bow" else C_RIBBON
+        c.rect(rx, ry, 2, 2, bow)
+        c.rect(rx + 3, ry, 2, 2, bow)
         c.px(rx + 2, ry + 1, C_RIBBON_DARK)
         c.px(rx + 1, ry + 2, C_RIBBON_DARK)
         c.px(rx + 3, ry + 2, C_RIBBON_DARK)
@@ -445,6 +182,22 @@ def _draw_accessory(c: PixelCanvas, accessory: str, hx: int, hy: int) -> None:
         c.hline(wx + 1, wx + 7, wy + 5, C_GOLD)
         c.px(wx + 4, wy + 3, C_GOLD)
 
+    elif accessory == "flower_crown":
+        c.hline(hx + 2, hx + 12, hy, C_ACCENT)
+        for x in (hx + 3, hx + 7, hx + 11):
+            _draw_sparkle(c, x - 1, hy - 2, C_RIBBON)
+    elif accessory == "graduation_cap":
+        c.hline(hx + 2, hx + 12, hy - 2, C_OUTLINE)
+        c.rect(hx + 4, hy - 3, 7, 3, C_ACCENT)
+        c.vline(hx + 12, hy - 2, hy + 1, C_GOLD)
+    elif accessory == "headphones":
+        c.hline(hx + 3, hx + 12, hy, C_OUTLINE)
+        c.rect(hx + 1, hy + 2, 3, 5, C_GLASSES)
+        c.rect(hx + 12, hy + 2, 3, 5, C_GLASSES)
+    elif accessory == "star_glasses":
+        c.hline(hx + 5, hx + 11, hy + 6, C_GOLD_DARK)
+        _draw_sparkle(c, hx + 4, hy + 5)
+        _draw_sparkle(c, hx + 10, hy + 5)
     elif accessory == "crown":
         # Tiny golden royal crown with violet gem
         cx, cy = hx + 4, hy - 4
@@ -459,22 +212,6 @@ def _draw_accessory(c: PixelCanvas, accessory: str, hx: int, hy: int) -> None:
         c.px(cx + 6, cy + 1, C_GOLD)
         # Center violet gem
         c.px(cx + 3, cy + 2, C_ACCENT)
-
-
-def _draw_food_bowl(c: PixelCanvas, frame: int) -> None:
-    """Draw a cute little pastel food bowl with munching crumbs."""
-    bx, by = 22, 25
-    c.hline(bx, bx + 6, by, C_OUTLINE)
-    c.rect(bx, by + 1, 7, 3, C_BOWL)
-    c.hline(bx + 1, bx + 5, by + 4, C_OUTLINE)
-    c.hline(bx + 1, bx + 5, by + 1, C_FISH)
-    # Animated floating nibble crumbs
-    if frame % 2 == 0:
-        c.px(bx + 2, by - 2, C_GOLD)
-        c.px(bx + 4, by - 3, C_BLUSH)
-    else:
-        c.px(bx + 1, by - 3, C_GOLD)
-        c.px(bx + 5, by - 2, C_BLUSH)
 
 
 def _draw_yarn_ball(c: PixelCanvas, frame: int) -> None:
@@ -492,30 +229,77 @@ def _draw_yarn_ball(c: PixelCanvas, frame: int) -> None:
     c.px(yx + 7, yy + 5, C_FUR)
 
 
-_BASE_ASSET_CACHE: QImage | None = None
-_BASE_ASSET_CHECKED: bool = False
+@lru_cache(maxsize=1)
+def _get_base_asset() -> QImage:
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    path = root / "assets" / "luna_base.png"
+    image = QImage(str(path))
+    if image.isNull() or not image.hasAlphaChannel():
+        raise RuntimeError(f"Luna's transparent artwork could not be loaded: {path}")
+
+    return image.copy(_visible_bounds(image))
 
 
-def _get_base_asset() -> QImage | None:
-    """Load assets/luna_base.png if available (supports PyInstaller bundles)."""
-    global _BASE_ASSET_CACHE, _BASE_ASSET_CHECKED
-    if _BASE_ASSET_CHECKED:
-        return _BASE_ASSET_CACHE
-    _BASE_ASSET_CHECKED = True
+def _visible_bounds(image: QImage):
+    """Measure the silhouette while ignoring stray low-alpha pixels."""
+    from PySide6.QtCore import QRect
 
-    candidates: list[Path] = []
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        candidates.append(Path(meipass) / "assets" / "luna_base.png")
-    candidates.append(Path(__file__).resolve().parent.parent / "assets" / "luna_base.png")
+    alpha = image.convertToFormat(QImage.Format.Format_Alpha8)
+    pixels = alpha.constBits()
+    left, right, top, bottom = alpha.width(), -1, alpha.height(), -1
+    for y in range(alpha.height()):
+        offset = y * alpha.bytesPerLine()
+        visible = [x for x, opacity in enumerate(pixels[offset:offset + alpha.width()]) if opacity > 32]
+        if visible:
+            left, right = min(left, visible[0]), max(right, visible[-1])
+            top, bottom = min(top, y), y
+    if right < left:
+        raise RuntimeError("A Luna animation frame is fully transparent.")
+    left, top = max(0, left - 4), max(0, top - 4)
+    right, bottom = min(image.width() - 1, right + 4), min(image.height() - 1, bottom + 4)
+    return QRect(left, top, right - left + 1, bottom - top + 1)
 
-    for path in candidates:
-        if path.exists():
-            img = QImage(str(path))
-            if not img.isNull():
-                _BASE_ASSET_CACHE = img.convertToFormat(QImage.Format.Format_ARGB32)
-                return _BASE_ASSET_CACHE
-    return None
+
+_POSE_ROWS = {
+    STATE_WALKING: (65, 272),
+    STATE_EATING: (462, 220),
+    STATE_SLEEPING: (813, 202),
+}
+
+_GESTURE_ROWS = {
+    STATE_STRETCH: ("stretch-groom-wave.png", 0),
+    STATE_GROOM: ("stretch-groom-wave.png", 1),
+    STATE_WAVE: ("stretch-groom-wave.png", 2),
+    STATE_POUNCE: ("pounce-yawn-curious.png", 0),
+    STATE_YAWN: ("pounce-yawn-curious.png", 1),
+    STATE_CURIOUS: ("pounce-yawn-curious.png", 2),
+}
+
+
+@lru_cache(maxsize=3)
+def _get_pose_sheet(filename: str) -> QImage:
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    path = root / "assets" / "animations" / filename
+    sheet = QImage(str(path))
+    if sheet.isNull() or not sheet.hasAlphaChannel():
+        raise RuntimeError(f"Luna's animation sheet could not be loaded: {path}")
+    return sheet
+
+
+@lru_cache(maxsize=len(_GESTURE_ROWS))
+def _get_gesture_frames(state: str) -> tuple[QImage, ...]:
+    filename, row = _GESTURE_ROWS[state]
+    sheet = _get_pose_sheet(filename)
+    width, height = sheet.width() // 4, sheet.height() // 3
+    cells = [
+        sheet.copy(column * width, row * height, width, height)
+        for column in range(4)
+    ]
+    # Use one crop for the entire gesture so body movement stays visible.
+    bounds = _visible_bounds(cells[0])
+    for cell in cells[1:]:
+        bounds = bounds.united(_visible_bounds(cell))
+    return tuple(cell.copy(bounds) for cell in cells)
 
 
 def _render_asset_frame(
@@ -541,37 +325,37 @@ def _render_asset_frame(
         sy = (1.0, 1.025, 1.0, 0.98)[f]
         sx = (1.0, 0.985, 1.0, 1.015)[f]
         dy = (0.0, -1.0, 0.0, 1.0)[f] * (scale / 4.0)
-    elif state == STATE_WALKING:
-        angle = (-5.5, 0.0, 5.5, 0.0)[f]
-        dy = (-3.5, 0.0, -3.5, 0.0)[f] * (scale / 4.0)
-        sy = (1.03, 0.97, 1.03, 0.97)[f]
-    elif state == STATE_HAPPY:
+    elif state in (STATE_HAPPY, STATE_CELEBRATE):
         dy = (0.0, -7.0, 0.0, -5.0)[f] * (scale / 4.0)
         sy = (0.96, 1.05, 0.97, 1.04)[f]
         sx = (1.04, 0.96, 1.03, 0.97)[f]
-    elif state == STATE_EATING:
-        dy = (0.0, 2.5, 0.0, 2.5)[f] * (scale / 4.0)
-        angle = (0.0, 4.0, 0.0, 4.0)[f]
-        sy = (1.0, 0.96, 1.0, 0.96)[f]
     elif state == STATE_PLAYING:
         dy = (-2.0, -6.0, -2.0, -4.0)[f] * (scale / 4.0)
         angle = (-4.0, 5.0, -4.0, 3.0)[f]
-    elif state == STATE_SLEEPING:
-        sy = (0.88, 0.91, 0.89, 0.87)[f]
-        sx = (1.06, 1.03, 1.05, 1.07)[f]
-        dy = 7.0 * (scale / 4.0)
-        angle = -4.0
     elif state == STATE_SAD:
         sy = (0.95, 0.93, 0.95, 0.94)[f]
         dy = 3.0 * (scale / 4.0)
         angle = (-2.0, -3.0, -2.0, -1.0)[f]
 
-    cat_src = base_img.transformed(QTransform().scale(-1, 1)) if facing_left else base_img
-
-    # Leave gentle headroom for accessories, jump bounce, and sparkles
-    target_h = canvas_px * 0.78
-    aspect = cat_src.width() / max(1, cat_src.height())
-    target_w = target_h * aspect
+    if state in _POSE_ROWS:
+        top, height = _POSE_ROWS[state]
+        cat_src = _get_pose_sheet("luna-poses.png").copy(f * 362 + 19, top, 324, height)
+        if facing_left != (state == STATE_EATING):
+            cat_src = cat_src.transformed(QTransform().scale(-1, 1))
+        sy = (1.0, 1.025, 1.0, 0.985)[f] if state == STATE_SLEEPING else 1.0
+        # All three animations share a scale and ground line.
+        target_w = canvas_px * 0.86
+        target_h = target_w * height / cat_src.width()
+    elif state in _GESTURE_ROWS:
+        cat_src = _get_gesture_frames(state)[f]
+        if facing_left:
+            cat_src = cat_src.transformed(QTransform().scale(-1, 1))
+        ratio = min(canvas_px * 0.88 / cat_src.width(), canvas_px * 0.79 / cat_src.height())
+        target_w, target_h = cat_src.width() * ratio, cat_src.height() * ratio
+    else:
+        cat_src = base_img.transformed(QTransform().scale(-1, 1)) if facing_left else base_img
+        target_h = canvas_px * 0.78
+        target_w = target_h * cat_src.width() / cat_src.height()
 
     painter = QPainter(out)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -601,16 +385,28 @@ def _render_asset_frame(
 
     # Overlay crisp pixel-art props, effects & unlockable accessories
     overlay = PixelCanvas(SPRITE_LOGICAL_SIZE)
-    if state == STATE_HAPPY:
+    if state in (STATE_HAPPY, STATE_CELEBRATE):
         if f in (0, 2):
             _draw_heart(overlay, 2, 3)
             _draw_sparkle(overlay, 26, 5)
         else:
             _draw_heart(overlay, 2, 1)
             _draw_sparkle(overlay, 25, 3)
-    elif state == STATE_EATING:
-        _draw_food_bowl(overlay, f)
-    elif state == STATE_PLAYING:
+        if state == STATE_CELEBRATE:
+            for x, y in ((5, 7), (27, 8), (24, 2), (8, 4)):
+                overlay.px(x, y + f, C_BLUSH)
+                overlay.px(x + 1, y + f + 1, C_ACCENT)
+    elif state == STATE_LOVE:
+        _draw_heart(overlay, 16, 22, C_RIBBON)
+        _draw_heart(overlay, 24, 7 - f, C_RIBBON)
+    elif state == STATE_CODING:
+        overlay.rect(19, 19, 11, 8, C_OUTLINE)
+        overlay.rect(20, 20, 9, 6, C_ACCENT)
+        overlay.hline(17, 30, 27, C_COAT_SHADE)
+        overlay.px(24, 22, C_CREAM)
+        overlay.px(25, 23, C_CREAM)
+        overlay.px(21 + f, 25, C_BLUSH)
+    elif state in (STATE_PLAYING, STATE_POUNCE):
         _draw_yarn_ball(overlay, f)
         if f in (0, 2):
             _draw_sparkle(overlay, 3, 5)
@@ -625,15 +421,14 @@ def _render_asset_frame(
             _draw_z(overlay, 22, 8, small=True)
         else:
             _draw_z(overlay, 25, 2, small=False)
-    elif state == STATE_SAD:
-        if f in (1, 2):
-            overlay.px(12, 17 + (f - 1), C_TEAR)
-            overlay.px(20, 17 + (f - 1), C_TEAR)
 
     # Unlockable accessories anchored cleanly on Luna's head
     if accessory != "none":
-        acc_hx = 9
-        acc_hy = 6 + (1 if state == STATE_SLEEPING else 0)
+        acc_hx, acc_hy = {
+            STATE_WALKING: (13, 9),
+            STATE_EATING: (12, 13),
+            STATE_SLEEPING: (8, 16),
+        }.get(state, (9, 6))
         _draw_accessory(overlay, accessory, acc_hx, acc_hy)
 
     overlay_pm = overlay.to_pixmap(scale=scale, flip_x=facing_left)
@@ -651,94 +446,8 @@ def render_frame(
     facing_left: bool = False,
     scale: int = SPRITE_SCALE,
 ) -> QPixmap:
-    """Render a single animated frame using assets/luna_base.png (with programmatic fallback)."""
-    base_img = _get_base_asset()
-    if base_img is not None:
-        return _render_asset_frame(
-            base_img,
-            state=state,
-            frame=frame,
-            accessory=accessory,
-            facing_left=facing_left,
-            scale=scale,
-        )
-
-    c = PixelCanvas(SPRITE_LOGICAL_SIZE)
-    f = frame % 4
-
-    if state == STATE_SLEEPING:
-        hx, hy = _draw_sleeping_cat(c, f)
-        _draw_accessory(c, accessory, hx, hy)
-        return c.to_pixmap(scale=scale, flip_x=facing_left)
-
-    _draw_shadow(c)
-
-    if state == STATE_IDLE:
-        bob = 1 if f in (1, 2) else 0
-        _draw_tail(c, f, dy=bob)
-        hx, hy = _draw_standing_cat_body(c, head_dy=bob, body_dy=0)
-        expr = "blink" if f == 3 else "happy"
-        _draw_face(c, hx, hy, expr)
-        _draw_accessory(c, accessory, hx, hy)
-
-    elif state == STATE_WALKING:
-        bob = -1 if f in (1, 3) else 0
-        _draw_tail(c, f, dy=bob)
-        hx, hy = _draw_standing_cat_body(c, head_dy=bob, body_dy=bob, walk_frame=f)
-        _draw_face(c, hx, hy, "normal")
-        _draw_accessory(c, accessory, hx, hy)
-
-    elif state == STATE_EATING:
-        bob = 1 if f % 2 == 1 else 0
-        _draw_tail(c, f, dy=0)
-        hx, hy = _draw_standing_cat_body(c, head_dy=bob + 1, body_dy=0)
-        expr = "eating_open" if f % 2 == 0 else "eating_closed"
-        _draw_face(c, hx, hy, expr)
-        _draw_accessory(c, accessory, hx, hy)
-        _draw_food_bowl(c, f)
-
-    elif state == STATE_HAPPY:
-        jump = -2 if f in (1, 3) else 0
-        _draw_tail(c, f, dy=jump)
-        hx, hy = _draw_standing_cat_body(c, head_dy=jump, body_dy=jump)
-        _draw_face(c, hx, hy, "happy")
-        _draw_accessory(c, accessory, hx, hy)
-        # Floating pastel hearts & sparkles
-        if f in (0, 2):
-            _draw_heart(c, 2, 4)
-            _draw_sparkle(c, 26, 6)
-        else:
-            _draw_heart(c, 2, 2)
-            _draw_sparkle(c, 25, 4)
-
-    elif state == STATE_PLAYING:
-        hop = -1 if f in (1, 3) else 0
-        _draw_tail(c, f, dy=hop)
-        hx, hy = _draw_standing_cat_body(c, head_dy=hop, body_dy=hop)
-        _draw_face(c, hx, hy, "happy")
-        _draw_accessory(c, accessory, hx, hy)
-        _draw_yarn_ball(c, f)
-        if f in (0, 2):
-            _draw_sparkle(c, 3, 6)
-
-    elif state == STATE_SAD:
-        bob = 1 if f in (1, 2) else 0
-        _draw_tail(c, 0, dy=1)
-        hx, hy = _draw_standing_cat_body(c, head_dy=bob + 1, body_dy=0, droopy_ears=True)
-        _draw_face(c, hx, hy, "sad")
-        _draw_accessory(c, accessory, hx, hy)
-        # Falling teardrop animation
-        if f in (1, 2):
-            c.px(hx + 5, hy + 8 + (f - 1), C_TEAR)
-            c.px(hx + 11, hy + 8 + (f - 1), C_TEAR)
-
-    else:
-        _draw_tail(c, f)
-        hx, hy = _draw_standing_cat_body(c)
-        _draw_face(c, hx, hy, "normal")
-        _draw_accessory(c, accessory, hx, hy)
-
-    return c.to_pixmap(scale=scale, flip_x=facing_left)
+    """Render an animation frame from Luna's required character asset."""
+    return _render_asset_frame(_get_base_asset(), state, frame, accessory, facing_left, scale)
 
 
 class SpriteManager:

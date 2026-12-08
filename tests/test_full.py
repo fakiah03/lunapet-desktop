@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -19,6 +20,9 @@ from lunapet.constants import (
     STATE_SAD,
     STATE_SLEEPING,
     STATE_WALKING,
+    STATE_POUNCE,
+    STATE_STRETCH,
+    STATE_YAWN,
 )
 from lunapet.pet_state import PetState
 from lunapet.pet_window import LunaPetWindow
@@ -27,8 +31,11 @@ from lunapet.storage import StorageManager
 from lunapet.ui_dialogs import (
     AboutDialog,
     CareCardDialog,
+    FocusDialog,
+    MoodJournalDialog,
     NotesDialog,
     SettingsDialog,
+    TasksDialog,
     WardrobeDialog,
     WelcomeDialog,
 )
@@ -179,16 +186,69 @@ class TestLunaPetFullFeatures(unittest.TestCase):
             welcome.close()
 
             notes = NotesDialog(win)
-            self.assertEqual(notes.page_label.text(), "1 / 8")
+            first = notes.index
+            count = len(notes.notes)
+            self.assertEqual(notes.page_label.text(), f"{first + 1} / {count}")
             notes.next_note()
-            self.assertEqual(notes.page_label.text(), "2 / 8")
+            self.assertEqual(notes.page_label.text(), f"{(first + 1) % count + 1} / {count}")
             notes.prev_note()
-            self.assertEqual(notes.page_label.text(), "1 / 8")
+            self.assertEqual(notes.page_label.text(), f"{first + 1} / {count}")
             notes.close()
 
             about = AboutDialog(win)
             about.show()
             about.close()
+            win.close()
+
+    def test_focus_tasks_and_mood_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            win, save_path = self._make_window(tmp)
+            focus = FocusDialog(win)
+            focus._save_option("focus_minutes", 2)
+            focus._save_option("short_break_minutes", 3)
+            focus._toggle_timer()
+            self.assertTrue(win.is_focusing)
+            self.assertEqual(win.pet.internship.pomo_remaining_seconds, 120)
+            win.pet.internship.pomo_remaining_seconds = 1
+            win._tick_survival_timers()
+            self.assertFalse(win.is_focusing)
+            self.assertEqual(win.pet.internship.pomo_remaining_seconds, 180)
+            focus.close()
+
+            tasks = TasksDialog(win)
+            tasks.title.setText("Send weekly report")
+            tasks._save()
+            tasks._toggle_done()
+            tasks.close()
+            journal = MoodJournalDialog(win)
+            journal.mood.setCurrentText("Calm")
+            journal.note.setText("Steady progress")
+            journal._save()
+            journal.close()
+
+            reloaded = PetState(StorageManager(save_path))
+            today = date.today().isoformat()
+            self.assertEqual(reloaded.internship.pomodoro_minutes("focus"), 2)
+            self.assertEqual(reloaded.internship.data["total_pomodoros"], 1)
+            self.assertEqual(reloaded.tasks[0]["completed"], today)
+            self.assertEqual(reloaded.mood_journal[today], {"mood": "Calm", "note": "Steady progress"})
+            win.close()
+
+    def test_play_and_sleep_gestures_return_to_base_animation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            win, _ = self._make_window(tmp)
+            for trigger, gesture, sleeping in (
+                (win.play_with_pet, STATE_POUNCE, False),
+                (win.toggle_sleep, STATE_YAWN, True),
+                (win.toggle_sleep, STATE_STRETCH, False),
+            ):
+                trigger()
+                self.assertEqual(win._gesture, gesture)
+                self.assertEqual(win.pet.state == STATE_SLEEPING, sleeping)
+                for _ in range(4):
+                    win._next_frame()
+                self.assertIsNone(win._gesture)
+                self.assertEqual(win.pet.state == STATE_SLEEPING, sleeping)
             win.close()
 
 
