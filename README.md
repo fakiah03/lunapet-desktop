@@ -86,7 +86,7 @@ You can bundle LunaPet into a standalone single-file `.exe` that runs without re
 pip install pyinstaller
 
 # 3. Build the standalone windowed executable (no terminal popup)
-pyinstaller --noconfirm --onefile --windowed --name LunaPet main.py
+pyinstaller --noconfirm --onefile --windowed --add-data "assets;assets" --name LunaPet main.py
 ```
 
 Your executable will be created at:

@@ -254,6 +254,6 @@ DEFAULT_PAYDAY_DAY = 28
 POMODORO_FOCUS_MINUTES = 25
 POMODORO_BREAK_MINUTES = 5
 
-# Small & unobtrusive desktop cat size (32 * 3 = 96x96 px)
+# Compact & crisp desktop cat size (32 * 4 = 128x128 px canvas)
 SPRITE_LOGICAL_SIZE = 32
-SPRITE_SCALE = 3
+SPRITE_SCALE = 4

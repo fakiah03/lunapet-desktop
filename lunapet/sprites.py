@@ -7,8 +7,11 @@ image assets required.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QImage, QPixmap, QTransform
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap, QTransform
 
 from lunapet.constants import (
     ALL_STATES,
@@ -126,30 +129,15 @@ def _draw_shadow(c: PixelCanvas, y: int = 29, width: int = 16) -> None:
 
 def _draw_tail(c: PixelCanvas, wag_phase: int, dy: int = 0) -> None:
     """Draw a curled pastel tail on the left side of the cat."""
-    base_y = 24 + dy
-    if wag_phase == 0:
-        pts = [(8, base_y), (7, base_y - 1), (6, base_y - 2), (6, base_y - 4), (7, base_y - 5)]
-    elif wag_phase == 1:
-        pts = [(8, base_y), (7, base_y - 1), (6, base_y - 3), (7, base_y - 5), (8, base_y - 6)]
-    elif wag_phase == 2:
-        pts = [(8, base_y), (7, base_y - 1), (5, base_y - 2), (5, base_y - 4), (6, base_y - 5)]
-    else:
-        pts = [(8, base_y), (7, base_y - 1), (6, base_y - 2), (7, base_y - 4), (8, base_y - 5)]
-
-    # Draw connected segments so the curl stays solid throughout the wag.
-    trail = [pts[0]]
-    for tx, ty in pts[1:]:
-        last_x, last_y = trail[-1]
-        if abs(ty - last_y) == 2:
-            trail.append((last_x, (last_y + ty) // 2))
-        trail.append((tx, ty))
-    for tx, ty in pts:
-        c.rect(tx - 1, ty - 1, 4, 3, C_OUTLINE)
-    for idx, (tx, ty) in enumerate(trail):
-        # Cute white-and-lavender striped tail matching Luna for Fakiah
-        c.hline(tx, tx + 1, ty, C_CREAM if idx % 2 == 0 else C_FUR)
-    tip_x, tip_y = pts[-1]
-    c.hline(tip_x, tip_x + 1, tip_y, C_ACCENT)
+    sway = (0, 1, 0, -1)[wag_phase % 4]
+    curl = ((10, 25), (8, 25), (6, 24), (5, 22), (4 + sway, 20), (4 + sway, 18))
+    for x, y in curl:
+        c.rect(x - 2, y + dy - 2, 5, 5, C_OUTLINE)
+    for x, y in curl:
+        c.rect(x - 1, y + dy - 1, 3, 3, C_COAT)
+        c.px(x, y + dy - 1, C_COAT_LIGHT)
+    x, y = curl[-1]
+    c.rect(x - 1, y + dy - 1, 3, 3, C_CREAM)
 
 
 def _draw_standing_cat_body(
@@ -177,13 +165,6 @@ def _draw_standing_cat_body(
     c.rect(11, by + 1, 4, 4, C_FUR)
     c.rect(12, by + 1, 2, 2, C_FUR_LIGHT)
     c.rect(14, by + 3, 5, 4, C_BELLY)
-
-    # Signature purple collar bow + tiny golden bell
-    c.hline(12, 20, by + 1, C_ACCENT)
-    c.rect(12, by + 1, 2, 2, C_ACCENT)
-    c.rect(14, by + 1, 1, 2, C_FUR_LIGHT)
-    c.px(16, by + 2, C_GOLD)
-    c.px(16, by + 1, C_GOLD_DARK)
 
     # --- Paws ---
     if walk_frame is None:
@@ -213,20 +194,24 @@ def _draw_standing_cat_body(
     c.hline(hx + 2, hx + 12, hy, C_OUTLINE)
     c.hline(hx + 1, hx + 13, hy + 1, C_OUTLINE)
     c.rect(hx, hy + 2, 15, 8, C_OUTLINE)
-    c.hline(hx + 1, hx + 13, hy + 10, C_OUTLINE)
+    c.rect(hx - 1, hy + 5, 17, 4, C_OUTLINE)
+    c.hline(hx, hx + 14, hy + 10, C_OUTLINE)
     c.hline(hx + 2, hx + 12, hy + 11, C_OUTLINE)
 
-    # Head fur fill (creamy white face with pastel-purple ear/forehead patches)
-    c.hline(hx + 2, hx + 12, hy + 1, C_FUR)
-    c.rect(hx + 1, hy + 2, 13, 8, C_CREAM)
-    c.hline(hx + 2, hx + 12, hy + 10, C_CREAM)
-    c.rect(hx + 1, hy + 2, 4, 3, C_FUR)
-    c.rect(hx + 10, hy + 2, 4, 3, C_FUR)
-    c.hline(hx + 2, hx + 5, hy + 1, C_FUR_LIGHT)
-    c.hline(hx + 9, hx + 12, hy + 1, C_FUR_LIGHT)
-    c.px(hx + 3, hy + 2, C_ACCENT)
-    c.px(hx + 11, hy + 2, C_ACCENT)
-    c.px(hx + 7, hy + 1, C_FUR)
+    # Lilac tabby cap and a white blaze that opens into rounded cheeks.
+    c.hline(hx + 2, hx + 12, hy + 1, C_COAT_LIGHT)
+    c.rect(hx + 1, hy + 2, 13, 8, C_COAT)
+    c.hline(hx + 1, hx + 13, hy + 10, C_CREAM)
+    c.rect(hx, hy + 7, 15, 2, C_CREAM)
+    c.hline(hx + 1, hx + 13, hy + 9, C_CREAM)
+    c.px(hx + 7, hy + 3, C_CREAM)
+    c.rect(hx + 6, hy + 4, 3, 2, C_CREAM)
+    c.hline(hx + 5, hx + 9, hy + 6, C_CREAM)
+    c.vline(hx + 5, hy + 1, hy + 2, C_COAT_SHADE)
+    c.vline(hx + 7, hy + 1, hy + 2, C_ACCENT)
+    c.vline(hx + 9, hy + 1, hy + 2, C_COAT_SHADE)
+    c.hline(hx, hx + 2, hy + 6, C_COAT_SHADE)
+    c.hline(hx + 12, hx + 14, hy + 6, C_COAT_SHADE)
 
     # --- Ears ---
     if droopy_ears:
@@ -244,7 +229,7 @@ def _draw_standing_cat_body(
         c.hline(hx + 1, hx + 2, hy - 3, C_OUTLINE)
         c.hline(hx + 1, hx + 3, hy - 2, C_OUTLINE)
         c.hline(hx + 1, hx + 4, hy - 1, C_OUTLINE)
-        c.px(hx + 2, hy - 2, C_FUR)
+        c.px(hx + 2, hy - 2, C_BLUSH)
         c.px(hx + 2, hy - 1, C_BLUSH)
         c.px(hx + 3, hy - 1, C_FUR)
 
@@ -253,18 +238,22 @@ def _draw_standing_cat_body(
         c.hline(hx + 12, hx + 13, hy - 3, C_OUTLINE)
         c.hline(hx + 11, hx + 13, hy - 2, C_OUTLINE)
         c.hline(hx + 10, hx + 13, hy - 1, C_OUTLINE)
-        c.px(hx + 12, hy - 2, C_FUR)
+        c.px(hx + 12, hy - 2, C_BLUSH)
         c.px(hx + 12, hy - 1, C_BLUSH)
         c.px(hx + 11, hy - 1, C_FUR)
 
+    # Anchor the collar to the chin so it stays visible when Luna bobs.
+    collar_y = hy + 12
+    c.hline(hx + 4, hx + 11, collar_y, C_ACCENT)
+    for bow_x in (hx + 3, hx + 6):
+        c.rect(bow_x, collar_y, 3, 3, C_OUTLINE)
+        c.px(bow_x + 1, collar_y + 1, C_COAT_LIGHT)
+    c.px(hx + 6, collar_y + 1, C_ACCENT)
+    c.rect(hx + 9, collar_y + 1, 3, 2, C_GOLD_DARK)
+    c.px(hx + 10, collar_y + 1, C_GOLD)
+    c.px(hx + 10, collar_y + 2, C_OUTLINE)
+
     return hx, hy
-
-
-def _draw_moon_mark(c: PixelCanvas, x: int, y: int) -> None:
-    """Draw Luna's small cream crescent."""
-    c.hline(x + 1, x + 2, y, C_CREAM)
-    c.px(x, y + 1, C_CREAM)
-    c.hline(x + 1, x + 2, y + 2, C_CREAM)
 
 
 def _draw_face(
@@ -362,8 +351,11 @@ def _draw_sleeping_cat(c: PixelCanvas, frame: int) -> tuple[int, int]:
     c.hline(hx + 1, hx + 10, hy + 9, C_OUTLINE)
     c.rect(hx + 1, hy + 1, 10, 8, C_COAT)
     c.hline(hx + 2, hx + 9, hy + 1, C_COAT_LIGHT)
-    c.rect(hx + 3, hy + 6, 6, 2, C_CREAM)
-    _draw_moon_mark(c, hx + 5, hy + 1)
+    c.rect(hx + 1, hy + 6, 10, 2, C_CREAM)
+    c.rect(hx + 5, hy + 3, 2, 3, C_CREAM)
+    c.vline(hx + 4, hy + 1, hy + 2, C_COAT_SHADE)
+    c.vline(hx + 6, hy + 1, hy + 2, C_ACCENT)
+    c.vline(hx + 8, hy + 1, hy + 2, C_COAT_SHADE)
 
     # Ears
     c.px(hx + 2, hy - 2, C_OUTLINE)
@@ -500,6 +492,158 @@ def _draw_yarn_ball(c: PixelCanvas, frame: int) -> None:
     c.px(yx + 7, yy + 5, C_FUR)
 
 
+_BASE_ASSET_CACHE: QImage | None = None
+_BASE_ASSET_CHECKED: bool = False
+
+
+def _get_base_asset() -> QImage | None:
+    """Load assets/luna_base.png if available (supports PyInstaller bundles)."""
+    global _BASE_ASSET_CACHE, _BASE_ASSET_CHECKED
+    if _BASE_ASSET_CHECKED:
+        return _BASE_ASSET_CACHE
+    _BASE_ASSET_CHECKED = True
+
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / "luna_base.png")
+    candidates.append(Path(__file__).resolve().parent.parent / "assets" / "luna_base.png")
+
+    for path in candidates:
+        if path.exists():
+            img = QImage(str(path))
+            if not img.isNull():
+                _BASE_ASSET_CACHE = img.convertToFormat(QImage.Format.Format_ARGB32)
+                return _BASE_ASSET_CACHE
+    return None
+
+
+def _render_asset_frame(
+    base_img: QImage,
+    state: str,
+    frame: int,
+    accessory: str = "none",
+    facing_left: bool = False,
+    scale: int = SPRITE_SCALE,
+) -> QPixmap:
+    """Animate the exact Luna PNG asset with smooth squash-stretch, tilt, props & accessories."""
+    canvas_px = SPRITE_LOGICAL_SIZE * scale
+    out = QImage(canvas_px, canvas_px, QImage.Format.Format_ARGB32)
+    out.fill(Qt.GlobalColor.transparent)
+
+    f = frame % 4
+    sx = 1.0
+    sy = 1.0
+    dy = 0.0
+    angle = 0.0
+
+    if state == STATE_IDLE:
+        sy = (1.0, 1.025, 1.0, 0.98)[f]
+        sx = (1.0, 0.985, 1.0, 1.015)[f]
+        dy = (0.0, -1.0, 0.0, 1.0)[f] * (scale / 4.0)
+    elif state == STATE_WALKING:
+        angle = (-5.5, 0.0, 5.5, 0.0)[f]
+        dy = (-3.5, 0.0, -3.5, 0.0)[f] * (scale / 4.0)
+        sy = (1.03, 0.97, 1.03, 0.97)[f]
+    elif state == STATE_HAPPY:
+        dy = (0.0, -7.0, 0.0, -5.0)[f] * (scale / 4.0)
+        sy = (0.96, 1.05, 0.97, 1.04)[f]
+        sx = (1.04, 0.96, 1.03, 0.97)[f]
+    elif state == STATE_EATING:
+        dy = (0.0, 2.5, 0.0, 2.5)[f] * (scale / 4.0)
+        angle = (0.0, 4.0, 0.0, 4.0)[f]
+        sy = (1.0, 0.96, 1.0, 0.96)[f]
+    elif state == STATE_PLAYING:
+        dy = (-2.0, -6.0, -2.0, -4.0)[f] * (scale / 4.0)
+        angle = (-4.0, 5.0, -4.0, 3.0)[f]
+    elif state == STATE_SLEEPING:
+        sy = (0.88, 0.91, 0.89, 0.87)[f]
+        sx = (1.06, 1.03, 1.05, 1.07)[f]
+        dy = 7.0 * (scale / 4.0)
+        angle = -4.0
+    elif state == STATE_SAD:
+        sy = (0.95, 0.93, 0.95, 0.94)[f]
+        dy = 3.0 * (scale / 4.0)
+        angle = (-2.0, -3.0, -2.0, -1.0)[f]
+
+    cat_src = base_img.transformed(QTransform().scale(-1, 1)) if facing_left else base_img
+
+    # Leave gentle headroom for accessories, jump bounce, and sparkles
+    target_h = canvas_px * 0.78
+    aspect = cat_src.width() / max(1, cat_src.height())
+    target_w = target_h * aspect
+
+    painter = QPainter(out)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+    # Soft lavender ground shadow
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(94, 75, 122, 42))
+    shadow_w = target_w * 0.72
+    shadow_h = max(4.0, canvas_px * 0.07)
+    painter.drawEllipse(
+        QRectF((canvas_px - shadow_w) / 2.0, canvas_px - shadow_h - 3.0, shadow_w, shadow_h)
+    )
+
+    # Draw Luna sprite anchored near the bottom center
+    cx = canvas_px / 2.0
+    bottom_y = canvas_px - 6.0 + dy
+
+    painter.save()
+    painter.translate(cx, bottom_y)
+    if angle:
+        painter.rotate(angle)
+    painter.scale(sx, sy)
+    draw_rect = QRectF(-target_w / 2.0, -target_h, target_w, target_h)
+    painter.drawImage(draw_rect, cat_src)
+    painter.restore()
+
+    # Overlay crisp pixel-art props, effects & unlockable accessories
+    overlay = PixelCanvas(SPRITE_LOGICAL_SIZE)
+    if state == STATE_HAPPY:
+        if f in (0, 2):
+            _draw_heart(overlay, 2, 3)
+            _draw_sparkle(overlay, 26, 5)
+        else:
+            _draw_heart(overlay, 2, 1)
+            _draw_sparkle(overlay, 25, 3)
+    elif state == STATE_EATING:
+        _draw_food_bowl(overlay, f)
+    elif state == STATE_PLAYING:
+        _draw_yarn_ball(overlay, f)
+        if f in (0, 2):
+            _draw_sparkle(overlay, 3, 5)
+    elif state == STATE_SLEEPING:
+        if f == 0:
+            _draw_z(overlay, 24, 6, small=True)
+        elif f == 1:
+            _draw_z(overlay, 25, 4, small=True)
+            _draw_z(overlay, 22, 9, small=True)
+        elif f == 2:
+            _draw_z(overlay, 25, 3, small=False)
+            _draw_z(overlay, 22, 8, small=True)
+        else:
+            _draw_z(overlay, 25, 2, small=False)
+    elif state == STATE_SAD:
+        if f in (1, 2):
+            overlay.px(12, 17 + (f - 1), C_TEAR)
+            overlay.px(20, 17 + (f - 1), C_TEAR)
+
+    # Unlockable accessories anchored cleanly on Luna's head
+    if accessory != "none":
+        acc_hx = 9
+        acc_hy = 6 + (1 if state == STATE_SLEEPING else 0)
+        _draw_accessory(overlay, accessory, acc_hx, acc_hy)
+
+    overlay_pm = overlay.to_pixmap(scale=scale, flip_x=facing_left)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+    painter.drawPixmap(0, 0, overlay_pm)
+    painter.end()
+
+    return QPixmap.fromImage(out)
+
+
 def render_frame(
     state: str,
     frame: int,
@@ -507,7 +651,18 @@ def render_frame(
     facing_left: bool = False,
     scale: int = SPRITE_SCALE,
 ) -> QPixmap:
-    """Render a single animated pixel-art frame for the given state & accessory."""
+    """Render a single animated frame using assets/luna_base.png (with programmatic fallback)."""
+    base_img = _get_base_asset()
+    if base_img is not None:
+        return _render_asset_frame(
+            base_img,
+            state=state,
+            frame=frame,
+            accessory=accessory,
+            facing_left=facing_left,
+            scale=scale,
+        )
+
     c = PixelCanvas(SPRITE_LOGICAL_SIZE)
     f = frame % 4
 
@@ -522,7 +677,7 @@ def render_frame(
         bob = 1 if f in (1, 2) else 0
         _draw_tail(c, f, dy=bob)
         hx, hy = _draw_standing_cat_body(c, head_dy=bob, body_dy=0)
-        expr = "blink" if f == 3 else "normal"
+        expr = "blink" if f == 3 else "happy"
         _draw_face(c, hx, hy, expr)
         _draw_accessory(c, accessory, hx, hy)
 
