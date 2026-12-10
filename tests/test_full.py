@@ -324,6 +324,26 @@ class TestLunaPetFullFeatures(unittest.TestCase):
 
             reloaded = PetState(StorageManager(save_path))
             self.assertEqual(len(reloaded.daily_schedule), 3)
+
+            # Insistent reminder popup test (sound off during headless test)
+            win.pet.settings["reminder_sound_enabled"] = False
+            win.pet.settings["insistent_reminders"] = True
+            alert = win.trigger_attention_reminder(
+                title="Test Alert",
+                badge_text="⏰ TEST",
+                message="Buat kerja sekarang!",
+            )
+            self.assertIsNotNone(alert)
+            self.assertTrue(alert.isVisible())
+            alert.close()
+
+            win.pet.settings["insistent_reminders"] = False
+            no_alert = win.trigger_attention_reminder(
+                title="Quiet Alert",
+                badge_text="⏰ QUIET",
+                message="Senyap je",
+            )
+            self.assertIsNone(no_alert)
             win.close()
 
 

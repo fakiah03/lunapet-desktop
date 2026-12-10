@@ -1094,6 +1094,14 @@ class SettingsDialog(CozyBaseDialog):
         self.speech_cb.setChecked(bool(s.get("random_speech_enabled", True)))
         g_lay.addWidget(self.speech_cb)
 
+        self.insistent_cb = QCheckBox("🔔 Peringatan memaksa (Popup tengah skrin + Snooze)")
+        self.insistent_cb.setChecked(bool(s.get("insistent_reminders", True)))
+        g_lay.addWidget(self.insistent_cb)
+
+        self.sound_cb = QCheckBox("🔊 Bunyi chime bila tiba masa peringatan")
+        self.sound_cb.setChecked(bool(s.get("reminder_sound_enabled", True)))
+        g_lay.addWidget(self.sound_cb)
+
         self.startup_cb = QCheckBox("Launch LunaPet on Windows startup")
         self.startup_cb.setChecked(bool(s.get("launch_on_startup", False)))
         g_lay.addWidget(self.startup_cb)
@@ -1294,6 +1302,8 @@ class SettingsDialog(CozyBaseDialog):
             random_walk_enabled=self.walk_cb.isChecked(),
             random_speech_enabled=self.speech_cb.isChecked(),
             launch_on_startup=self.startup_cb.isChecked(),
+            insistent_reminders=self.insistent_cb.isChecked(),
+            reminder_sound_enabled=self.sound_cb.isChecked(),
             internship_end_date=end_iso,
             payday_day=self.payday_spin.value(),
             work_hours_limit=self.work_hours_spin.value(),
@@ -1526,12 +1536,31 @@ class DailyScheduleDialog(CozyBaseDialog):
         scroll.setWidget(self._list_widget)
         self.card_layout.addWidget(scroll)
 
-        # Hourly check-in toggle + Ask Luna Now button
-        footer = QHBoxLayout()
+        # Hourly check-in & Insistent mode toggles + Test / Ask buttons
+        toggles_row = QHBoxLayout()
         self.hourly_cb = QCheckBox("🔔 Ingatkan setiap jam")
         self.hourly_cb.setChecked(bool(pet_window.pet.settings.get("hourly_checkin_enabled", True)))
         self.hourly_cb.toggled.connect(self._toggle_hourly)
-        footer.addWidget(self.hourly_cb)
+        toggles_row.addWidget(self.hourly_cb)
+
+        self.insistent_cb = QCheckBox("⚡ Mod memaksa (Popup)")
+        self.insistent_cb.setChecked(bool(pet_window.pet.settings.get("insistent_reminders", True)))
+        self.insistent_cb.toggled.connect(self._toggle_insistent)
+        toggles_row.addWidget(self.insistent_cb)
+        toggles_row.addStretch()
+        self.card_layout.addLayout(toggles_row)
+
+        footer = QHBoxLayout()
+        test_btn = QPushButton("🧪 Uji Popup")
+        test_btn.clicked.connect(
+            lambda: self.pet_window.trigger_attention_reminder(
+                title="Peringatan Luna ♡",
+                badge_text="⏰ CONTOH PERINGATAN",
+                message="Fakiah! Ini contoh peringatan memaksa — senang nak perasan kan? 💜",
+                force_popup=True,
+            )
+        )
+        footer.addWidget(test_btn)
         footer.addStretch()
 
         ask_btn = QPushButton("💬 Semak Sekarang")
@@ -1543,6 +1572,10 @@ class DailyScheduleDialog(CozyBaseDialog):
 
     def _toggle_hourly(self, checked: bool) -> None:
         self.pet_window.pet.settings["hourly_checkin_enabled"] = bool(checked)
+        self.pet_window.pet.save()
+
+    def _toggle_insistent(self, checked: bool) -> None:
+        self.pet_window.pet.settings["insistent_reminders"] = bool(checked)
         self.pet_window.pet.save()
 
     def _add_slot(self) -> None:
@@ -1649,3 +1682,94 @@ class DailyScheduleDialog(CozyBaseDialog):
             self._list_layout.addWidget(row_frame)
 
         self._list_layout.addStretch()
+
+
+class ReminderAlertDialog(CozyBaseDialog):
+    """Unmissable, attention-grabbing pastel reminder popup with gentle wiggle & 5-min snooze."""
+
+    def __init__(
+        self,
+        pet_window: LunaPetWindow,
+        *,
+        title: str,
+        badge_text: str,
+        message: str,
+        on_snooze=None,
+    ) -> None:
+        super().__init__(title, icon_name="clock", parent=None)
+        self.pet_window = pet_window
+        self._on_snooze = on_snooze
+        self.setFixedWidth(370)
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        cat_lbl = QLabel()
+        cat_lbl.setPixmap(render_frame(STATE_HAPPY, 0, accessory=pet_window.pet.equipped_accessory, scale=3))
+        cat_lbl.setFixedSize(96, 96)
+        cat_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        top.addWidget(cat_lbl)
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(6)
+        badge = QLabel(badge_text)
+        badge.setObjectName("BadgeLabel")
+        text_col.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        msg_lbl = QLabel(message)
+        msg_lbl.setWordWrap(True)
+        msg_lbl.setStyleSheet(
+            f"font-size: 11pt; font-weight: 800; color: {COLORS['text_primary']};"
+        )
+        text_col.addWidget(msg_lbl)
+        text_col.addStretch()
+        top.addLayout(text_col, 1)
+        self.card_layout.addLayout(top)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+
+        snooze_btn = QPushButton("⏰ Snooze 5 min")
+        snooze_btn.clicked.connect(self._do_snooze)
+        btn_row.addWidget(snooze_btn)
+
+        ok_btn = QPushButton("✅ Okay, Buat Sekarang!")
+        ok_btn.setObjectName("PrimaryButton")
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(ok_btn, 1)
+        self.card_layout.addLayout(btn_row)
+
+        self._wiggle_step = 0
+        self._wiggle_base_x = 0
+        self._wiggle_timer = QTimer(self)
+        self._wiggle_timer.timeout.connect(self._wiggle_tick)
+
+    def show_centered_with_attention(self) -> None:
+        """Center on the active screen, bring to front, and play a cute wiggle."""
+        screen = self.pet_window.screen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            self.adjustSize()
+            cx = geo.center().x() - self.width() // 2
+            cy = geo.center().y() - self.height() // 2
+            self.move(cx, cy)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self._wiggle_base_x = self.x()
+        self._wiggle_step = 0
+        self._wiggle_timer.start(35)
+
+    def _wiggle_tick(self) -> None:
+        offsets = (-10, 10, -8, 8, -5, 5, -2, 2, 0)
+        if self._wiggle_step >= len(offsets):
+            self._wiggle_timer.stop()
+            self.move(self._wiggle_base_x, self.y())
+            return
+        self.move(self._wiggle_base_x + offsets[self._wiggle_step], self.y())
+        self._wiggle_step += 1
+
+    def _do_snooze(self) -> None:
+        if callable(self._on_snooze):
+            self._on_snooze()
+        self.reject()

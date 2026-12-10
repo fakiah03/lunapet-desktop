@@ -81,6 +81,8 @@ def default_data() -> dict[str, Any]:
             "hydration_reminder_enabled": True,
             "hydration_interval_minutes": DEFAULT_HYDRATION_MINUTES,
             "hourly_checkin_enabled": True,
+            "insistent_reminders": True,
+            "reminder_sound_enabled": True,
             "sprite_scale": SPRITE_SCALE,
             "speech_interval_minutes": 2,
             "random_walk_enabled": True,

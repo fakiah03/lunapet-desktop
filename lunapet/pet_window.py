@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import sys
 from datetime import datetime
 from typing import TYPE_CHECKING
 from time import monotonic
@@ -60,6 +61,7 @@ from lunapet.ui_dialogs import (
     MoodJournalDialog,
     InternshipDialog,
     NotesDialog,
+    ReminderAlertDialog,
     SettingsDialog,
     WardrobeDialog,
     WelcomeDialog,
@@ -100,6 +102,7 @@ class LunaPetWindow(QWidget):
         self._internship_dialog: InternshipDialog | None = None
         self._notes_dialog: NotesDialog | None = None
         self._schedule_dialog: DailyScheduleDialog | None = None
+        self._active_reminder_dialogs: list[ReminderAlertDialog] = []
         self._active_hearts: list = []
 
         # Sync startup setting with actual Windows registry state on boot
@@ -391,20 +394,22 @@ class LunaPetWindow(QWidget):
 
     def _trigger_break_reminder(self) -> None:
         msg = random.choice(BREAK_REMINDER_MESSAGES)
-        if self.isVisible():
-            self.speak(msg, duration_ms=6500)
-        elif self.tray is not None:
-            self.tray.notify(f"{self.pet.name} — Break Time 💜", msg)
+        self.trigger_attention_reminder(
+            title=f"{self.pet.name} — Rehat Kejap ♡",
+            badge_text="☕ BREAK TIME",
+            message=msg,
+        )
 
     def _trigger_hydration_reminder(self) -> None:
         self.pet.internship.data["hydration_reminders"] += 1
         self._announce_achievements(self.pet.internship.check_achievements())
         self.pet.save()
         msg = random.choice(HYDRATION_REMINDER_MESSAGES)
-        if self.isVisible():
-            self.speak(msg, duration_ms=6500)
-        elif self.tray is not None:
-            self.tray.notify(f"{self.pet.name} — Hydration Check 💧", msg)
+        self.trigger_attention_reminder(
+            title=f"{self.pet.name} — Minum Air ♡",
+            badge_text="💧 HYDRATION CHECK",
+            message=msg,
+        )
 
     def _tick_needs(self) -> None:
         self.pet.tick_needs()
@@ -754,6 +759,72 @@ class LunaPetWindow(QWidget):
         self._schedule_dialog.raise_()
         self._schedule_dialog.activateWindow()
 
+    def _play_reminder_chime(self) -> None:
+        if not self.pet.settings.get("reminder_sound_enabled", True):
+            return
+        if sys.platform == "win32":
+            try:
+                import winsound
+
+                winsound.MessageBeep(winsound.MB_ICONASTERISK)
+                QTimer.singleShot(240, lambda: winsound.MessageBeep(winsound.MB_OK))
+                return
+            except Exception:
+                pass
+        QApplication.beep()
+
+    def trigger_attention_reminder(
+        self,
+        *,
+        title: str,
+        badge_text: str,
+        message: str,
+        force_popup: bool = False,
+    ) -> ReminderAlertDialog | None:
+        """Deliver a reminder: speech bubble + tray + optional unmissable center popup, chime & snooze."""
+        if self.isVisible():
+            self.raise_()
+            self._play_gesture(STATE_WAVE)
+            self.speak(message, duration_ms=7500)
+            origin = QPoint(self.x() + self.width() // 2 - 12, self.y() + 18)
+            hearts = spawn_heart_burst(
+                origin,
+                count=5,
+                always_on_top=bool(self.pet.settings.get("always_on_top", True)),
+            )
+            self._active_hearts = [h for h in self._active_hearts if h is not None] + hearts
+        elif self.tray is not None:
+            self.tray.notify(title, message)
+
+        if not (force_popup or self.pet.settings.get("insistent_reminders", True)):
+            return None
+
+        self._play_reminder_chime()
+
+        def _snooze() -> None:
+            self.speak("Okay, Luna ingatkan lagi dalam 5 minit tau! ⏰💜", duration_ms=4000)
+            QTimer.singleShot(
+                5 * 60 * 1000,
+                lambda: self.trigger_attention_reminder(
+                    title=title,
+                    badge_text=f"⏰ SNOOZE • {badge_text}",
+                    message=message,
+                    force_popup=True,
+                ),
+            )
+
+        dlg = ReminderAlertDialog(
+            self,
+            title=title,
+            badge_text=badge_text,
+            message=message,
+            on_snooze=_snooze,
+        )
+        self._active_reminder_dialogs = [d for d in self._active_reminder_dialogs if d.isVisible()]
+        self._active_reminder_dialogs.append(dlg)
+        dlg.show_centered_with_attention()
+        return dlg
+
     def check_scheduled_messages(self, now: datetime | None = None) -> list[str]:
         """Check scheduled time-based messages, daily schedule slots, and optional hourly check-in."""
         current = now or datetime.now()
@@ -782,10 +853,11 @@ class LunaPetWindow(QWidget):
                 continue
             self._triggered_schedule_keys.add(key)
             fired.append(msg)
-            if self.isVisible():
-                self.speak(msg, duration_ms=7000)
-            elif self.tray is not None:
-                self.tray.notify(f"{self.pet.name} — {hhmm} 💜", msg)
+            self.trigger_attention_reminder(
+                title=f"{self.pet.name} — Mesej {hhmm} ♡",
+                badge_text=f"⏰ {hhmm} • MESEJ IKUT MASA",
+                message=msg,
+            )
 
         # 2. Daily routine time-slot reminders ("sekarang kena buat apa")
         slot_fired_this_minute = False
@@ -802,10 +874,11 @@ class LunaPetWindow(QWidget):
             slot_fired_this_minute = True
             reminder_text = f"⏰ {hhmm} — Masa untuk: {act}! You got this, Fakiah! 💜"
             fired.append(reminder_text)
-            if self.isVisible():
-                self.speak(reminder_text, duration_ms=7500)
-            elif self.tray is not None:
-                self.tray.notify(f"{self.pet.name} — Jadual {hhmm} 📅", reminder_text)
+            self.trigger_attention_reminder(
+                title=f"{self.pet.name} — Jadual {hhmm} ♡",
+                badge_text=f"📅 {hhmm} • JADUAL HARI INI",
+                message=reminder_text,
+            )
 
         # 3. Optional hourly check-in on the hour (:00)
         if (
@@ -824,10 +897,11 @@ class LunaPetWindow(QWidget):
                 if hourly_msg:
                     self._triggered_schedule_keys.add(hour_key)
                     fired.append(hourly_msg)
-                    if self.isVisible():
-                        self.speak(hourly_msg, duration_ms=7000)
-                    elif self.tray is not None:
-                        self.tray.notify(f"{self.pet.name} — Semakan Jam {hhmm} 🔔", hourly_msg)
+                    self.trigger_attention_reminder(
+                        title=f"{self.pet.name} — Semakan {hhmm} ♡",
+                        badge_text=f"🔔 SEMAKAN JAM {hhmm}",
+                        message=hourly_msg,
+                    )
 
         if self._schedule_dialog is not None and self._schedule_dialog.isVisible():
             self._schedule_dialog.refresh()
@@ -858,6 +932,8 @@ class LunaPetWindow(QWidget):
         work_hours_limit: float | None = None,
         overtime_alerts_enabled: bool | None = None,
         scheduled_messages: list[dict] | None = None,
+        insistent_reminders: bool | None = None,
+        reminder_sound_enabled: bool | None = None,
     ) -> None:
         self.pet.set_name(name)
         self.pet.settings["break_reminder_enabled"] = bool(break_enabled)
@@ -878,6 +954,10 @@ class LunaPetWindow(QWidget):
             intern_data["overtime_alerts_enabled"] = bool(overtime_alerts_enabled)
         if scheduled_messages is not None:
             self.pet.scheduled_messages = [dict(item) for item in scheduled_messages]
+        if insistent_reminders is not None:
+            self.pet.settings["insistent_reminders"] = bool(insistent_reminders)
+        if reminder_sound_enabled is not None:
+            self.pet.settings["reminder_sound_enabled"] = bool(reminder_sound_enabled)
 
         if not random_walk_enabled:
             self.stop_walk()
@@ -1122,4 +1202,6 @@ class LunaPetWindow(QWidget):
             self._notes_dialog.close()
         if self._schedule_dialog is not None:
             self._schedule_dialog.close()
+        for dlg in self._active_reminder_dialogs:
+            dlg.close()
         super().closeEvent(event)
