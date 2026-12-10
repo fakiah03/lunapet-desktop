@@ -280,6 +280,13 @@ DEFAULT_BREAK_MINUTES = 45
 DEFAULT_HYDRATION_MINUTES = 30
 DEFAULT_WORK_HOURS_LIMIT = 8.0
 DEFAULT_PAYDAY_DAY = 28
+
+DEFAULT_SCHEDULED_MESSAGES = [
+    {"time": "09:00", "message": "Selamat pagi, Fakiah! Jom mulakan hari dengan semangat~ ☀️💜", "enabled": True},
+    {"time": "13:00", "message": "Dah tengah hari! Pergi lunch & rehat kejap, Fakiah~ 🍱💜", "enabled": True},
+    {"time": "17:30", "message": "Dah nak habis waktu kerja! Jangan lupa save kerja tau~ ✨🐾", "enabled": True},
+    {"time": "22:30", "message": "Dah lewat malam ni, Fakiah! Rehat & tidur cukup-cukup~ 🌙💜", "enabled": True},
+]
 POMODORO_FOCUS_MINUTES = 25
 POMODORO_BREAK_MINUTES = 5
 

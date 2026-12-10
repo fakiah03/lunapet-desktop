@@ -15,7 +15,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QDate, QEasingCurve, QPropertyAnimation, Qt, QTimer
+from PySide6.QtCore import QDate, QEasingCurve, QPropertyAnimation, Qt, QTime, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -33,8 +33,10 @@ from PySide6.QtWidgets import (
     QListWidget,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
+    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -171,7 +173,7 @@ QProgressBar::chunk {{
     background-color: {COLORS['violet']};
     border-radius: 6px;
 }}
-QLineEdit, QSpinBox, QDoubleSpinBox, QDateEdit {{
+QLineEdit, QSpinBox, QDoubleSpinBox, QDateEdit, QTimeEdit {{
     background-color: {COLORS['mist']};
     color: {COLORS['text_primary']};
     border: 1.5px solid {COLORS['lavender']};
@@ -180,7 +182,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QDateEdit {{
     font-family: "Segoe UI";
     font-size: 9pt;
 }}
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus {{
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QTimeEdit:focus {{
     border-color: {COLORS['violet']};
     background-color: #FFFFFF;
 }}
@@ -1026,16 +1028,18 @@ class WardrobeDialog(CozyBaseDialog):
 class SettingsDialog(CozyBaseDialog):
     """Adorable pastel lavender settings popup with pixel-art icons & configurable reminders."""
 
-    def __init__(self, pet_window: LunaPetWindow) -> None:
+    def __init__(self, pet_window: LunaPetWindow, initial_tab: int = 0) -> None:
         super().__init__("LunaPet Settings", icon_name="gear", parent=pet_window)
         self.pet_window = pet_window
-        self.setFixedWidth(390)
+        self.setFixedWidth(420)
 
         pet = pet_window.pet
         s = pet.settings
         intern = pet.internship.data
+        self._scheduled_items: list[dict] = [dict(item) for item in pet.scheduled_messages]
 
-        tabs = QTabWidget()
+        self.tabs = QTabWidget()
+        tabs = self.tabs
         self.card_layout.addWidget(tabs)
 
         # --- Tab 1: Companion & Reminders ---
@@ -1144,6 +1148,55 @@ class SettingsDialog(CozyBaseDialog):
 
         tabs.addTab(int_tab, "🎓 Internship")
 
+        # --- Tab 3: Scheduled Time-Based Messages (Mesej Ikut Masa) ---
+        sched_tab = QWidget()
+        sc_lay = QVBoxLayout(sched_tab)
+        sc_lay.setContentsMargins(0, 8, 0, 0)
+        sc_lay.setSpacing(8)
+        sc_lay.addLayout(_pixel_section_header("clock", "Mesej Ikut Masa (Scheduled Messages)"))
+
+        hint = QLabel("Tetapkan masa (24 jam) & mesej yang Luna akan ucap setiap hari 💜")
+        hint.setObjectName("MutedLabel")
+        hint.setWordWrap(True)
+        sc_lay.addWidget(hint)
+
+        add_row = QHBoxLayout()
+        add_row.setSpacing(6)
+        self.sched_time_edit = QTimeEdit(QTime(9, 0))
+        self.sched_time_edit.setDisplayFormat("HH:mm")
+        self.sched_time_edit.setFixedWidth(74)
+        self.sched_msg_input = QLineEdit()
+        self.sched_msg_input.setMaxLength(140)
+        self.sched_msg_input.setPlaceholderText("Contoh: Minum air / Rehat / Balik kerja~")
+        self.sched_msg_input.returnPressed.connect(self._add_scheduled_message)
+        add_btn = QPushButton("+ Tambah")
+        add_btn.setObjectName("PrimaryButton")
+        add_btn.clicked.connect(self._add_scheduled_message)
+        add_row.addWidget(self.sched_time_edit)
+        add_row.addWidget(self.sched_msg_input)
+        add_row.addWidget(add_btn)
+        sc_lay.addLayout(add_row)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFixedHeight(195)
+        scroll.setStyleSheet(
+            f"QScrollArea {{ background: transparent; border: 1.5px solid {COLORS['lavender']}; border-radius: 12px; }}"
+        )
+        self._sched_list_widget = QWidget()
+        self._sched_list_widget.setStyleSheet("background: transparent;")
+        self._sched_list_layout = QVBoxLayout(self._sched_list_widget)
+        self._sched_list_layout.setContentsMargins(6, 6, 6, 6)
+        self._sched_list_layout.setSpacing(6)
+        scroll.setWidget(self._sched_list_widget)
+        sc_lay.addWidget(scroll)
+
+        self._rebuild_scheduled_list()
+        tabs.addTab(sched_tab, "⏰ Mesej Masa")
+
+        if 0 <= initial_tab < tabs.count():
+            tabs.setCurrentIndex(initial_tab)
+
         # Save / Cancel buttons
         btn_row = QHBoxLayout()
         btn_row.addStretch()
@@ -1155,6 +1208,78 @@ class SettingsDialog(CozyBaseDialog):
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(save_btn)
         self.card_layout.addLayout(btn_row)
+
+    def _add_scheduled_message(self) -> None:
+        text = self.sched_msg_input.text().strip()
+        if not text:
+            return
+        t = self.sched_time_edit.time()
+        hhmm = f"{t.hour():02d}:{t.minute():02d}"
+        self._scheduled_items.append({"time": hhmm, "message": text, "enabled": True})
+        self._scheduled_items.sort(key=lambda item: item["time"])
+        self.sched_msg_input.clear()
+        self._rebuild_scheduled_list()
+
+    def _toggle_scheduled_item(self, index: int, checked: bool) -> None:
+        if 0 <= index < len(self._scheduled_items):
+            self._scheduled_items[index]["enabled"] = bool(checked)
+
+    def _delete_scheduled_item(self, index: int) -> None:
+        if 0 <= index < len(self._scheduled_items):
+            self._scheduled_items.pop(index)
+            self._rebuild_scheduled_list()
+
+    def _rebuild_scheduled_list(self) -> None:
+        while self._sched_list_layout.count():
+            item = self._sched_list_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        if not self._scheduled_items:
+            empty = QLabel("Belum ada mesej ikut masa. Tambah satu di atas! ✨")
+            empty.setObjectName("MutedLabel")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._sched_list_layout.addWidget(empty)
+            self._sched_list_layout.addStretch()
+            return
+
+        for idx, entry in enumerate(self._scheduled_items):
+            row_frame = QFrame()
+            row_frame.setStyleSheet(
+                f"QFrame {{ background-color: #FFFFFF; border: 1px solid {COLORS['lavender']}; border-radius: 10px; }}"
+            )
+            r_lay = QHBoxLayout(row_frame)
+            r_lay.setContentsMargins(8, 5, 6, 5)
+            r_lay.setSpacing(6)
+
+            cb = QCheckBox()
+            cb.setChecked(bool(entry.get("enabled", True)))
+            cb.toggled.connect(lambda checked, i=idx: self._toggle_scheduled_item(i, checked))
+            r_lay.addWidget(cb)
+
+            time_badge = QLabel(entry["time"])
+            time_badge.setObjectName("BadgeLabel")
+            time_badge.setFixedWidth(54)
+            time_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            r_lay.addWidget(time_badge)
+
+            msg_lbl = QLabel(entry["message"])
+            msg_lbl.setWordWrap(True)
+            msg_lbl.setStyleSheet("font-size: 8.5pt; border: none;")
+            r_lay.addWidget(msg_lbl, 1)
+
+            del_btn = QPushButton("✕")
+            del_btn.setFixedSize(24, 24)
+            del_btn.setStyleSheet(
+                f"QPushButton {{ background: transparent; border: none; color: {COLORS['text_muted']}; font-weight: 700; padding: 0; }}"
+                f"QPushButton:hover {{ background-color: {COLORS['mist']}; color: {COLORS['violet_dark']}; border-radius: 6px; }}"
+            )
+            del_btn.clicked.connect(lambda _checked=False, i=idx: self._delete_scheduled_item(i))
+            r_lay.addWidget(del_btn)
+
+            self._sched_list_layout.addWidget(row_frame)
+
+        self._sched_list_layout.addStretch()
 
     def _save(self) -> None:
         qd = self.end_date_edit.date()
@@ -1173,6 +1298,7 @@ class SettingsDialog(CozyBaseDialog):
             payday_day=self.payday_spin.value(),
             work_hours_limit=self.work_hours_spin.value(),
             overtime_alerts_enabled=self.overtime_cb.isChecked(),
+            scheduled_messages=self._scheduled_items,
         )
         self.accept()
 

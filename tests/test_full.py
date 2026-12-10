@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTime
 from PySide6.QtWidgets import QApplication
 
 from lunapet.constants import (
@@ -249,6 +249,46 @@ class TestLunaPetFullFeatures(unittest.TestCase):
                     win._next_frame()
                 self.assertIsNone(win._gesture)
                 self.assertEqual(win.pet.state == STATE_SLEEPING, sleeping)
+            win.close()
+
+    def test_scheduled_time_messages(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            win, save_path = self._make_window(tmp)
+
+            # Open Settings straight to Tab 3 (Mesej Masa), add a custom scheduled message & save
+            dlg = SettingsDialog(win, initial_tab=2)
+            self.assertEqual(dlg.tabs.currentIndex(), 2)
+            dlg.sched_time_edit.setTime(QTime(14, 15))
+            dlg.sched_msg_input.setText("Minum kopi petang, Fakiah! ☕💜")
+            dlg._add_scheduled_message()
+            dlg._save()
+
+            # Verify JSON persistence
+            reloaded = PetState(StorageManager(save_path))
+            self.assertTrue(
+                any(
+                    item["time"] == "14:15" and "kopi petang" in item["message"]
+                    for item in reloaded.scheduled_messages
+                )
+            )
+
+            # Exact time match triggers once per day
+            t1 = datetime(2026, 12, 10, 14, 15, 0)
+            fired1 = win.check_scheduled_messages(now=t1)
+            self.assertEqual(fired1, ["Minum kopi petang, Fakiah! ☕💜"])
+            self.assertTrue(win.bubble.isVisible())
+
+            # Same minute same day does NOT duplicate
+            fired2 = win.check_scheduled_messages(now=datetime(2026, 12, 10, 14, 15, 30))
+            self.assertEqual(fired2, [])
+
+            # Next day fires again!
+            fired3 = win.check_scheduled_messages(now=datetime(2026, 12, 11, 14, 15, 0))
+            self.assertEqual(fired3, ["Minum kopi petang, Fakiah! ☕💜"])
+
+            # Disabled entry does not fire
+            win.pet.scheduled_messages = [{"time": "16:00", "message": "Off", "enabled": False}]
+            self.assertEqual(win.check_scheduled_messages(now=datetime(2026, 12, 11, 16, 0, 0)), [])
             win.close()
 
 

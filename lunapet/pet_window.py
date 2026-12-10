@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from datetime import datetime
 from typing import TYPE_CHECKING
 from time import monotonic
 
@@ -186,6 +187,12 @@ class LunaPetWindow(QWidget):
         self.survival_timer = QTimer(self)
         self.survival_timer.timeout.connect(self._tick_survival_timers)
         self.survival_timer.start(1000)
+
+        # Scheduled time-based messages checker (every 15 seconds)
+        self._triggered_schedule_keys: set[tuple[str, str, str]] = set()
+        self.schedule_timer = QTimer(self)
+        self.schedule_timer.timeout.connect(self.check_scheduled_messages)
+        self.schedule_timer.start(15_000)
 
     def _configure_reminders(self) -> None:
         s = self.pet.settings
@@ -677,9 +684,44 @@ class LunaPetWindow(QWidget):
         dialog = AboutDialog(self)
         dialog.exec()
 
-    def open_settings(self) -> None:
-        dialog = SettingsDialog(self)
+    def check_scheduled_messages(self, now: datetime | None = None) -> list[str]:
+        """Check scheduled time-based messages and trigger any due for the current HH:MM."""
+        current = now or datetime.now()
+        today_str = current.date().isoformat()
+        hhmm = current.strftime("%H:%M")
+
+        # Prune keys from previous days so messages fire again every new day
+        if self._triggered_schedule_keys:
+            self._triggered_schedule_keys = {
+                k for k in self._triggered_schedule_keys if k[0] == today_str
+            }
+
+        fired: list[str] = []
+        for entry in self.pet.scheduled_messages:
+            if not entry.get("enabled", True):
+                continue
+            if entry.get("time") != hhmm:
+                continue
+            msg = str(entry.get("message", "")).strip()
+            if not msg:
+                continue
+            key = (today_str, hhmm, msg)
+            if key in self._triggered_schedule_keys:
+                continue
+            self._triggered_schedule_keys.add(key)
+            fired.append(msg)
+            if self.isVisible():
+                self.speak(msg, duration_ms=7000)
+            elif self.tray is not None:
+                self.tray.notify(f"{self.pet.name} — {hhmm} 💜", msg)
+        return fired
+
+    def open_settings(self, initial_tab: int = 0) -> None:
+        dialog = SettingsDialog(self, initial_tab=initial_tab)
         dialog.exec()
+
+    def open_scheduled_messages(self) -> None:
+        self.open_settings(initial_tab=2)
 
     def apply_settings(
         self,
@@ -697,6 +739,7 @@ class LunaPetWindow(QWidget):
         payday_day: int | None = None,
         work_hours_limit: float | None = None,
         overtime_alerts_enabled: bool | None = None,
+        scheduled_messages: list[dict] | None = None,
     ) -> None:
         self.pet.set_name(name)
         self.pet.settings["break_reminder_enabled"] = bool(break_enabled)
@@ -715,6 +758,8 @@ class LunaPetWindow(QWidget):
             intern_data["work_hours_limit"] = max(0.5, min(24.0, float(work_hours_limit)))
         if overtime_alerts_enabled is not None:
             intern_data["overtime_alerts_enabled"] = bool(overtime_alerts_enabled)
+        if scheduled_messages is not None:
+            self.pet.scheduled_messages = [dict(item) for item in scheduled_messages]
 
         if not random_walk_enabled:
             self.stop_walk()
@@ -881,6 +926,10 @@ class LunaPetWindow(QWidget):
         wardrobe_act = QAction("🎀 Wardrobe & Accessories", self)
         wardrobe_act.triggered.connect(self.open_wardrobe)
         menu.addAction(wardrobe_act)
+
+        sched_act = QAction("⏰ Mesej Ikut Masa", self)
+        sched_act.triggered.connect(self.open_scheduled_messages)
+        menu.addAction(sched_act)
 
         settings_act = QAction("⚙️ Settings & Reminders", self)
         settings_act.triggered.connect(self.open_settings)

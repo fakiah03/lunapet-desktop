@@ -13,6 +13,7 @@ from lunapet.constants import (
     DEFAULT_HYDRATION_MINUTES,
     DEFAULT_PAYDAY_DAY,
     DEFAULT_PET_NAME,
+    DEFAULT_SCHEDULED_MESSAGES,
     DEFAULT_WORK_HOURS_LIMIT,
     SPRITE_SCALE,
 )
@@ -70,6 +71,7 @@ def default_data() -> dict[str, Any]:
         "position": None,
         "tasks": [],
         "mood_journal": {},
+        "scheduled_messages": [dict(item) for item in DEFAULT_SCHEDULED_MESSAGES],
         "welcome_seen": False,
         "settings": {
             "always_on_top": True,
@@ -136,6 +138,32 @@ class StorageManager:
                 if isinstance(entry, dict) and isinstance(entry.get("mood"), str)
                 and isinstance(entry.get("note"), str)
             }
+        sched = parsed.get("scheduled_messages")
+        if isinstance(sched, list):
+            clean_sched = []
+            for item in sched:
+                if not isinstance(item, dict):
+                    continue
+                t_val = item.get("time")
+                m_val = item.get("message")
+                if not (isinstance(t_val, str) and isinstance(m_val, str) and m_val.strip()):
+                    continue
+                parts = t_val.strip().split(":")
+                if len(parts) != 2:
+                    continue
+                try:
+                    hh, mm = int(parts[0]), int(parts[1])
+                except ValueError:
+                    continue
+                if 0 <= hh <= 23 and 0 <= mm <= 59:
+                    clean_sched.append(
+                        {
+                            "time": f"{hh:02d}:{mm:02d}",
+                            "message": m_val.strip()[:140],
+                            "enabled": bool(item.get("enabled", True)),
+                        }
+                    )
+            merged["scheduled_messages"] = clean_sched
         name = parsed.get("name")
         if isinstance(name, str) and name.strip():
             merged["name"] = name.strip()[:24]
