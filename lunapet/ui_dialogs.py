@@ -1457,3 +1457,195 @@ class AboutDialog(CozyBaseDialog):
         )
         self.card_layout.addWidget(pill)
         self.card_layout.addWidget(QLabel("Made with ♡ by Fakiah."), alignment=Qt.AlignmentFlag.AlignCenter)
+
+
+class DailyScheduleDialog(CozyBaseDialog):
+    """Cozy 'Jadual Hari Ini ♡' routine planner showing what to do now & next."""
+
+    def __init__(self, pet_window: LunaPetWindow) -> None:
+        super().__init__("Jadual Hari Ini ♡", icon_name="calendar", parent=pet_window)
+        self.pet_window = pet_window
+        self.setFixedWidth(430)
+
+        # Now / Next banner
+        banner = QFrame()
+        banner.setObjectName("SoftTile")
+        b_lay = QVBoxLayout(banner)
+        b_lay.setContentsMargins(12, 10, 12, 10)
+        b_lay.setSpacing(4)
+        self.now_label = QLabel()
+        self.now_label.setWordWrap(True)
+        self.now_label.setStyleSheet(f"font-size: 9.5pt; font-weight: 700; color: {COLORS['text_primary']};")
+        self.next_label = QLabel()
+        self.next_label.setWordWrap(True)
+        self.next_label.setObjectName("MutedLabel")
+        b_lay.addWidget(self.now_label)
+        b_lay.addWidget(self.next_label)
+        self.card_layout.addWidget(banner)
+
+        # Quick add row
+        add_row = QHBoxLayout()
+        add_row.setSpacing(6)
+        self.time_edit = QTimeEdit(QTime.currentTime())
+        self.time_edit.setDisplayFormat("HH:mm")
+        self.time_edit.setFixedWidth(72)
+
+        self.activity_input = QLineEdit()
+        self.activity_input.setMaxLength(120)
+        self.activity_input.setPlaceholderText("Kena buat apa? (cth: Coding / Meeting / Lunch)")
+        self.activity_input.returnPressed.connect(self._add_slot)
+
+        self.repeat_combo = QComboBox()
+        self.repeat_combo.addItems(["Setiap Hari", "Hari Ini"])
+        self.repeat_combo.setFixedWidth(92)
+
+        add_btn = QPushButton("+")
+        add_btn.setObjectName("PrimaryButton")
+        add_btn.setFixedWidth(34)
+        add_btn.setToolTip("Tambah ke jadual")
+        add_btn.clicked.connect(self._add_slot)
+
+        add_row.addWidget(self.time_edit)
+        add_row.addWidget(self.activity_input, 1)
+        add_row.addWidget(self.repeat_combo)
+        add_row.addWidget(add_btn)
+        self.card_layout.addLayout(add_row)
+
+        # Scrollable timeline
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFixedHeight(220)
+        scroll.setStyleSheet(
+            f"QScrollArea {{ background: transparent; border: 1.5px solid {COLORS['lavender']}; border-radius: 12px; }}"
+        )
+        self._list_widget = QWidget()
+        self._list_widget.setStyleSheet("background: transparent;")
+        self._list_layout = QVBoxLayout(self._list_widget)
+        self._list_layout.setContentsMargins(6, 6, 6, 6)
+        self._list_layout.setSpacing(6)
+        scroll.setWidget(self._list_widget)
+        self.card_layout.addWidget(scroll)
+
+        # Hourly check-in toggle + Ask Luna Now button
+        footer = QHBoxLayout()
+        self.hourly_cb = QCheckBox("🔔 Ingatkan setiap jam")
+        self.hourly_cb.setChecked(bool(pet_window.pet.settings.get("hourly_checkin_enabled", True)))
+        self.hourly_cb.toggled.connect(self._toggle_hourly)
+        footer.addWidget(self.hourly_cb)
+        footer.addStretch()
+
+        ask_btn = QPushButton("💬 Semak Sekarang")
+        ask_btn.clicked.connect(self.pet_window.announce_current_schedule)
+        footer.addWidget(ask_btn)
+        self.card_layout.addLayout(footer)
+
+        self.refresh()
+
+    def _toggle_hourly(self, checked: bool) -> None:
+        self.pet_window.pet.settings["hourly_checkin_enabled"] = bool(checked)
+        self.pet_window.pet.save()
+
+    def _add_slot(self) -> None:
+        text = self.activity_input.text().strip()
+        if not text:
+            return
+        t = self.time_edit.time()
+        hhmm = f"{t.hour():02d}:{t.minute():02d}"
+        repeat = "daily" if self.repeat_combo.currentIndex() == 0 else "today"
+        self.pet_window.add_schedule_slot(hhmm, text, repeat=repeat)
+        self.activity_input.clear()
+        self.refresh()
+
+    def _toggle_done(self, slot: dict, checked: bool) -> None:
+        today_str = date.today().isoformat()
+        slot["done_date"] = today_str if checked else ""
+        self.pet_window.pet.save()
+        if checked:
+            self.pet_window.speak(f"Yay! '{slot['activity']}' dah siap! Bangga dengan Fakiah~ 💜✨")
+        self.refresh()
+
+    def _delete_slot(self, slot: dict) -> None:
+        if slot in self.pet_window.pet.daily_schedule:
+            self.pet_window.pet.daily_schedule.remove(slot)
+            self.pet_window.pet.save()
+            self.refresh()
+
+    def refresh(self) -> None:
+        today_str = date.today().isoformat()
+        current_slot, next_slot = self.pet_window.get_current_and_next_slot()
+
+        if current_slot:
+            status = " ✅" if current_slot.get("done_date") == today_str else ""
+            self.now_label.setText(
+                f"🟣 Sekarang ({current_slot['time']}): {current_slot['activity']}{status}"
+            )
+        else:
+            self.now_label.setText("🟣 Sekarang: Tiada jadual aktif lagi — tambah tugasan di bawah!")
+
+        if next_slot:
+            self.next_label.setText(f"⏭️ Seterusnya ({next_slot['time']}): {next_slot['activity']}")
+        else:
+            self.next_label.setText("⏭️ Seterusnya: Tiada lagi jadual hari ini ✨")
+
+        while self._list_layout.count():
+            item = self._list_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        slots = self.pet_window.get_today_schedule_slots()
+        if not slots:
+            empty = QLabel("Belum ada jadual hari ini. Tetapkan masa & aktiviti di atas! 💜")
+            empty.setObjectName("MutedLabel")
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._list_layout.addWidget(empty)
+            self._list_layout.addStretch()
+            return
+
+        for slot in slots:
+            is_done = slot.get("done_date") == today_str
+            is_current = current_slot is slot
+
+            row_frame = QFrame()
+            bg = COLORS["mist"] if is_current else "#FFFFFF"
+            border = COLORS["violet"] if is_current else COLORS["lavender"]
+            row_frame.setStyleSheet(
+                f"QFrame {{ background-color: {bg}; border: 1.5px solid {border}; border-radius: 10px; }}"
+            )
+            r_lay = QHBoxLayout(row_frame)
+            r_lay.setContentsMargins(8, 5, 6, 5)
+            r_lay.setSpacing(6)
+
+            cb = QCheckBox()
+            cb.setChecked(is_done)
+            cb.toggled.connect(lambda checked, s=slot: self._toggle_done(s, checked))
+            r_lay.addWidget(cb)
+
+            t_lbl = QLabel(slot["time"])
+            t_lbl.setObjectName("BadgeLabel")
+            t_lbl.setFixedWidth(54)
+            t_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            r_lay.addWidget(t_lbl)
+
+            act_lbl = QLabel(slot["activity"])
+            act_lbl.setWordWrap(True)
+            strike = "text-decoration: line-through;" if is_done else ""
+            color = COLORS["text_muted"] if is_done else COLORS["text_primary"]
+            act_lbl.setStyleSheet(f"font-size: 8.5pt; font-weight: 600; color: {color}; {strike} border: none;")
+            r_lay.addWidget(act_lbl, 1)
+
+            tag = QLabel("Harian" if slot.get("repeat") == "daily" else "Hari ini")
+            tag.setStyleSheet(f"font-size: 7.5pt; color: {COLORS['text_muted']}; border: none;")
+            r_lay.addWidget(tag)
+
+            del_btn = QPushButton("✕")
+            del_btn.setFixedSize(22, 22)
+            del_btn.setStyleSheet(
+                f"QPushButton {{ background: transparent; border: none; color: {COLORS['text_muted']}; font-weight: 700; padding: 0; }}"
+                f"QPushButton:hover {{ background-color: {COLORS['lilac']}; color: {COLORS['violet_dark']}; border-radius: 6px; }}"
+            )
+            del_btn.clicked.connect(lambda _checked=False, s=slot: self._delete_slot(s))
+            r_lay.addWidget(del_btn)
+
+            self._list_layout.addWidget(row_frame)
+
+        self._list_layout.addStretch()

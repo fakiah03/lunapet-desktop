@@ -38,6 +38,9 @@ class PetState:
         self.scheduled_messages: list[dict[str, Any]] = [
             dict(item) for item in data.get("scheduled_messages", [])
         ]
+        self.daily_schedule: list[dict[str, Any]] = [
+            dict(item) for item in data.get("daily_schedule", [])
+        ]
         self.welcome_seen: bool = bool(data.get("welcome_seen", False))
         self.settings: dict[str, Any] = dict(data["settings"])
         self.internship: InternshipManager = InternshipManager(dict(data["internship"]))
@@ -190,6 +193,7 @@ class PetState:
             "tasks": self.tasks,
             "mood_journal": self.mood_journal,
             "scheduled_messages": [dict(item) for item in self.scheduled_messages],
+            "daily_schedule": [dict(item) for item in self.daily_schedule],
             "welcome_seen": self.welcome_seen,
             "settings": dict(self.settings),
             "internship": dict(self.internship.data),

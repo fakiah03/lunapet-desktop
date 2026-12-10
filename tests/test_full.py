@@ -31,6 +31,7 @@ from lunapet.storage import StorageManager
 from lunapet.ui_dialogs import (
     AboutDialog,
     CareCardDialog,
+    DailyScheduleDialog,
     FocusDialog,
     MoodJournalDialog,
     NotesDialog,
@@ -289,6 +290,40 @@ class TestLunaPetFullFeatures(unittest.TestCase):
             # Disabled entry does not fire
             win.pet.scheduled_messages = [{"time": "16:00", "message": "Off", "enabled": False}]
             self.assertEqual(win.check_scheduled_messages(now=datetime(2026, 12, 11, 16, 0, 0)), [])
+            win.close()
+
+    def test_daily_schedule_and_hourly_checkin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            win, save_path = self._make_window(tmp)
+            win.pet.scheduled_messages = []  # isolate daily schedule test
+
+            win.add_schedule_slot("09:00", "Standup & semak emel", repeat="daily")
+            win.add_schedule_slot("10:30", "Coding modul laporan", repeat="daily")
+            win.add_schedule_slot("14:00", "Meeting dengan SV", repeat="today", now=datetime(2026, 12, 10, 9, 0))
+
+            # Current & Next calculation at 10:45
+            cur, nxt = win.get_current_and_next_slot(now=datetime(2026, 12, 10, 10, 45))
+            self.assertIsNotNone(cur)
+            self.assertEqual(cur["activity"], "Coding modul laporan")
+            self.assertIsNotNone(nxt)
+            self.assertEqual(nxt["activity"], "Meeting dengan SV")
+
+            # Exact slot start time triggers reminder
+            fired_slot = win.check_scheduled_messages(now=datetime(2026, 12, 10, 10, 30))
+            self.assertTrue(any("Coding modul laporan" in m for m in fired_slot))
+
+            # Hourly check-in on the hour (11:00) reminds current active slot
+            fired_hourly = win.check_scheduled_messages(now=datetime(2026, 12, 10, 11, 0))
+            self.assertTrue(any("Pukul 11:00" in m and "Coding modul laporan" in m for m in fired_hourly))
+
+            # Open DailyScheduleDialog cleanly & verify JSON persistence
+            dlg = DailyScheduleDialog(win)
+            dlg.refresh()
+            dlg.show()
+            dlg.close()
+
+            reloaded = PetState(StorageManager(save_path))
+            self.assertEqual(len(reloaded.daily_schedule), 3)
             win.close()
 
 

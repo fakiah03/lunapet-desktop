@@ -54,6 +54,7 @@ from lunapet.startup import is_startup_enabled, set_startup_enabled
 from lunapet.ui_dialogs import (
     AboutDialog,
     CareCardDialog,
+    DailyScheduleDialog,
     FocusDialog,
     TasksDialog,
     MoodJournalDialog,
@@ -98,6 +99,7 @@ class LunaPetWindow(QWidget):
         self._wardrobe_dialog: WardrobeDialog | None = None
         self._internship_dialog: InternshipDialog | None = None
         self._notes_dialog: NotesDialog | None = None
+        self._schedule_dialog: DailyScheduleDialog | None = None
         self._active_hearts: list = []
 
         # Sync startup setting with actual Windows registry state on boot
@@ -684,19 +686,89 @@ class LunaPetWindow(QWidget):
         dialog = AboutDialog(self)
         dialog.exec()
 
+    def get_today_schedule_slots(self, now: datetime | None = None) -> list[dict]:
+        """Return today's active schedule slots (daily + today-only) sorted by HH:MM."""
+        today_str = (now or datetime.now()).date().isoformat()
+        slots = [
+            s
+            for s in self.pet.daily_schedule
+            if s.get("repeat", "daily") == "daily" or s.get("date") == today_str
+        ]
+        slots.sort(key=lambda item: item.get("time", "00:00"))
+        return slots
+
+    def get_current_and_next_slot(self, now: datetime | None = None) -> tuple[dict | None, dict | None]:
+        """Return (current_active_slot, next_upcoming_slot) for the given time."""
+        current = now or datetime.now()
+        hhmm = current.strftime("%H:%M")
+        slots = self.get_today_schedule_slots(current)
+        current_slot: dict | None = None
+        next_slot: dict | None = None
+        for slot in slots:
+            if slot["time"] <= hhmm:
+                current_slot = slot
+            elif next_slot is None:
+                next_slot = slot
+        return current_slot, next_slot
+
+    def add_schedule_slot(
+        self,
+        hhmm: str,
+        activity: str,
+        repeat: str = "daily",
+        now: datetime | None = None,
+    ) -> dict:
+        today_str = (now or datetime.now()).date().isoformat()
+        entry = {
+            "time": hhmm,
+            "activity": activity.strip()[:120],
+            "repeat": "daily" if repeat == "daily" else "today",
+            "date": "" if repeat == "daily" else today_str,
+            "done_date": "",
+        }
+        self.pet.daily_schedule.append(entry)
+        self.pet.daily_schedule.sort(key=lambda item: item.get("time", "00:00"))
+        self.pet.save()
+        return entry
+
+    def announce_current_schedule(self, now: datetime | None = None) -> str:
+        current = now or datetime.now()
+        today_str = current.date().isoformat()
+        cur, nxt = self.get_current_and_next_slot(current)
+        if cur and cur.get("done_date") != today_str:
+            msg = f"🟣 Sekarang ({cur['time']}): {cur['activity']}!"
+            if nxt:
+                msg += f" Lepas ni ({nxt['time']}): {nxt['activity']} 💜"
+        elif nxt:
+            msg = f"✨ Sekarang free kejap! Seterusnya ({nxt['time']}): {nxt['activity']} 💜"
+        else:
+            msg = "📅 Belum ada jadual hari ni! Buka 'Jadual Hari Ini' untuk tambah tau 💜"
+        self.speak(msg, duration_ms=6500)
+        return msg
+
+    def open_daily_schedule(self) -> None:
+        if self._schedule_dialog is None:
+            self._schedule_dialog = DailyScheduleDialog(self)
+        self._schedule_dialog.refresh()
+        self._schedule_dialog.show()
+        self._schedule_dialog.raise_()
+        self._schedule_dialog.activateWindow()
+
     def check_scheduled_messages(self, now: datetime | None = None) -> list[str]:
-        """Check scheduled time-based messages and trigger any due for the current HH:MM."""
+        """Check scheduled time-based messages, daily schedule slots, and optional hourly check-in."""
         current = now or datetime.now()
         today_str = current.date().isoformat()
         hhmm = current.strftime("%H:%M")
 
-        # Prune keys from previous days so messages fire again every new day
+        # Prune keys from previous days so reminders fire again every new day
         if self._triggered_schedule_keys:
             self._triggered_schedule_keys = {
                 k for k in self._triggered_schedule_keys if k[0] == today_str
             }
 
         fired: list[str] = []
+
+        # 1. Custom scheduled messages
         for entry in self.pet.scheduled_messages:
             if not entry.get("enabled", True):
                 continue
@@ -705,7 +777,7 @@ class LunaPetWindow(QWidget):
             msg = str(entry.get("message", "")).strip()
             if not msg:
                 continue
-            key = (today_str, hhmm, msg)
+            key = (today_str, hhmm, f"msg:{msg}")
             if key in self._triggered_schedule_keys:
                 continue
             self._triggered_schedule_keys.add(key)
@@ -714,6 +786,52 @@ class LunaPetWindow(QWidget):
                 self.speak(msg, duration_ms=7000)
             elif self.tray is not None:
                 self.tray.notify(f"{self.pet.name} — {hhmm} 💜", msg)
+
+        # 2. Daily routine time-slot reminders ("sekarang kena buat apa")
+        slot_fired_this_minute = False
+        for slot in self.get_today_schedule_slots(current):
+            if slot.get("time") != hhmm or slot.get("done_date") == today_str:
+                continue
+            act = str(slot.get("activity", "")).strip()
+            if not act:
+                continue
+            key = (today_str, hhmm, f"slot:{act}")
+            if key in self._triggered_schedule_keys:
+                continue
+            self._triggered_schedule_keys.add(key)
+            slot_fired_this_minute = True
+            reminder_text = f"⏰ {hhmm} — Masa untuk: {act}! You got this, Fakiah! 💜"
+            fired.append(reminder_text)
+            if self.isVisible():
+                self.speak(reminder_text, duration_ms=7500)
+            elif self.tray is not None:
+                self.tray.notify(f"{self.pet.name} — Jadual {hhmm} 📅", reminder_text)
+
+        # 3. Optional hourly check-in on the hour (:00)
+        if (
+            not slot_fired_this_minute
+            and current.minute == 0
+            and self.pet.settings.get("hourly_checkin_enabled", True)
+        ):
+            hour_key = (today_str, hhmm, "hourly_checkin")
+            if hour_key not in self._triggered_schedule_keys:
+                cur, nxt = self.get_current_and_next_slot(current)
+                hourly_msg = ""
+                if cur and cur.get("done_date") != today_str:
+                    hourly_msg = f"🔔 Pukul {hhmm} dah! Sekarang jadual: {cur['activity']}. Semangat tau! 💜"
+                elif nxt:
+                    hourly_msg = f"🔔 Pukul {hhmm} dah! Seterusnya ({nxt['time']}): {nxt['activity']} ✨"
+                if hourly_msg:
+                    self._triggered_schedule_keys.add(hour_key)
+                    fired.append(hourly_msg)
+                    if self.isVisible():
+                        self.speak(hourly_msg, duration_ms=7000)
+                    elif self.tray is not None:
+                        self.tray.notify(f"{self.pet.name} — Semakan Jam {hhmm} 🔔", hourly_msg)
+
+        if self._schedule_dialog is not None and self._schedule_dialog.isVisible():
+            self._schedule_dialog.refresh()
+
         return fired
 
     def open_settings(self, initial_tab: int = 0) -> None:
@@ -927,6 +1045,10 @@ class LunaPetWindow(QWidget):
         wardrobe_act.triggered.connect(self.open_wardrobe)
         menu.addAction(wardrobe_act)
 
+        sched_daily_act = QAction("📅 Jadual Hari Ini", self)
+        sched_daily_act.triggered.connect(self.open_daily_schedule)
+        menu.addAction(sched_daily_act)
+
         sched_act = QAction("⏰ Mesej Ikut Masa", self)
         sched_act.triggered.connect(self.open_scheduled_messages)
         menu.addAction(sched_act)
@@ -998,4 +1120,6 @@ class LunaPetWindow(QWidget):
             self._internship_dialog.close()
         if self._notes_dialog is not None:
             self._notes_dialog.close()
+        if self._schedule_dialog is not None:
+            self._schedule_dialog.close()
         super().closeEvent(event)

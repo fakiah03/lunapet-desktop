@@ -72,6 +72,7 @@ def default_data() -> dict[str, Any]:
         "tasks": [],
         "mood_journal": {},
         "scheduled_messages": [dict(item) for item in DEFAULT_SCHEDULED_MESSAGES],
+        "daily_schedule": [],
         "welcome_seen": False,
         "settings": {
             "always_on_top": True,
@@ -79,6 +80,7 @@ def default_data() -> dict[str, Any]:
             "break_interval_minutes": DEFAULT_BREAK_MINUTES,
             "hydration_reminder_enabled": True,
             "hydration_interval_minutes": DEFAULT_HYDRATION_MINUTES,
+            "hourly_checkin_enabled": True,
             "sprite_scale": SPRITE_SCALE,
             "speech_interval_minutes": 2,
             "random_walk_enabled": True,
@@ -164,6 +166,35 @@ class StorageManager:
                         }
                     )
             merged["scheduled_messages"] = clean_sched
+        daily_sched = parsed.get("daily_schedule")
+        if isinstance(daily_sched, list):
+            clean_daily = []
+            for item in daily_sched:
+                if not isinstance(item, dict):
+                    continue
+                t_val = item.get("time")
+                act_val = item.get("activity")
+                if not (isinstance(t_val, str) and isinstance(act_val, str) and act_val.strip()):
+                    continue
+                parts = t_val.strip().split(":")
+                if len(parts) != 2:
+                    continue
+                try:
+                    hh, mm = int(parts[0]), int(parts[1])
+                except ValueError:
+                    continue
+                if 0 <= hh <= 23 and 0 <= mm <= 59:
+                    clean_daily.append(
+                        {
+                            "time": f"{hh:02d}:{mm:02d}",
+                            "activity": act_val.strip()[:120],
+                            "repeat": "daily" if item.get("repeat", "daily") == "daily" else "today",
+                            "date": str(item.get("date", "")),
+                            "done_date": str(item.get("done_date", "")),
+                        }
+                    )
+            clean_daily.sort(key=lambda entry: entry["time"])
+            merged["daily_schedule"] = clean_daily
         name = parsed.get("name")
         if isinstance(name, str) and name.strip():
             merged["name"] = name.strip()[:24]

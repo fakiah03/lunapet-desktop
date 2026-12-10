@@ -103,6 +103,10 @@ class LunaPetTray(QSystemTrayIcon):
         wardrobe_act.triggered.connect(self.pet_window.open_wardrobe)
         self.menu.addAction(wardrobe_act)
 
+        daily_act = QAction("📅 Jadual Hari Ini", self.menu)
+        daily_act.triggered.connect(self.pet_window.open_daily_schedule)
+        self.menu.addAction(daily_act)
+
         sched_act = QAction("⏰ Mesej Ikut Masa", self.menu)
         sched_act.triggered.connect(self.pet_window.open_scheduled_messages)
         self.menu.addAction(sched_act)
